@@ -1,0 +1,89 @@
+import AppKit
+
+enum CLI {
+    static let commands: Set<String> = ["optimise", "optimize", "help", "--help", "-h"]
+
+    static let usage = """
+    Squeeze – optimise images, videos and PDFs
+
+    USAGE
+      squeeze optimise <files…> [options]
+
+    OPTIONS
+      -a, --aggressive        stronger lossy compression
+      -d, --downscale F       scale to factor F (0.1–0.99), e.g. 0.5
+      -c, --convert EXT       jpg | png | heic | avif | webp | gif | tiff (images)
+                              mp4 | mov | gif (videos)
+          --crop SPEC         aspect "16:9" or exact size "1200x675"
+          --remove-audio      drop audio track (videos)
+          --speed X           speed up video, e.g. 2
+          --fps N             cap frame rate (videos)
+          --copy              copy the (last) result to the clipboard
+          --no-backup         don't keep a backup of the original
+
+    Files are optimised in place; conversions are written next to the original.
+    """
+
+    static func main(_ args: [String]) -> Int32 {
+        guard let cmd = args.first, cmd.hasPrefix("optim") else { print(usage); return 0 }
+        var o = Options()
+        var files: [String] = []
+        var copy = false
+        var backup = Prefs.backups
+        var i = 1
+        func next() -> String? { i += 1; return i < args.count ? args[i] : nil }
+        while i < args.count {
+            let a = args[i]
+            switch a {
+            case "-a", "--aggressive": o.aggressive = true
+            case "-d", "--downscale": o.downscale = next().flatMap(Double.init)
+            case "-c", "--convert": o.convert = next()
+            case "--crop":
+                guard let c = next().flatMap(CropSpec.parse) else { fputs("invalid --crop\n", stderr); return 2 }
+                o.crop = c
+            case "--remove-audio": o.removeAudio = true
+            case "--speed": o.speed = next().flatMap(Double.init)
+            case "--fps": o.maxFPS = next().flatMap(Int.init)
+            case "--copy": copy = true
+            case "--no-backup": backup = false
+            case "-h", "--help": print(usage); return 0
+            default:
+                if a.hasPrefix("-") { fputs("unknown option \(a)\n", stderr); return 2 }
+                files.append(a)
+            }
+            i += 1
+        }
+        guard !files.isEmpty else { print(usage); return 2 }
+
+        Tools.refresh()
+        var failures = 0
+        var last: URL?
+        for f in files {
+            let url = URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL
+            guard MediaKind.of(url) != nil else { print("skip  \(f): unsupported type"); continue }
+            // Same QoS as the app's queues: background (efficiency cores) in low-impact mode
+            var it: Item!
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: Prefs.lowImpact ? .background : .utility).async {
+                it = Engine.shared.runSync(url, options: o, makeBackup: backup)
+                done.signal()
+            }
+            done.wait()
+            switch it.status {
+            case .done:
+                let pct = Int((it.savedFraction * 100).rounded())
+                print("done  \(it.output.path): \(formatBytes(it.oldSize)) → \(formatBytes(it.newSize)) (\(pct >= 0 ? "−" : "+")\(abs(pct))%)")
+                last = it.output
+            case .unchanged:
+                print("same  \(url.path): already optimal (\(formatBytes(it.oldSize)))")
+                last = url
+            case .failed(let m):
+                print("fail  \(url.path): \(m)")
+                failures += 1
+            default: break
+            }
+        }
+        if copy, let last { Clipboard.write(last) }
+        return failures == 0 ? 0 : 1
+    }
+}

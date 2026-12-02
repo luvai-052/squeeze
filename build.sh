@@ -1,0 +1,94 @@
+#!/bin/zsh
+# Builds Squeeze.app into ./build.
+# Usage: ./build.sh [--install | --zip]   (--install copies to /Applications, --zip makes build/Squeeze.zip)
+set -euo pipefail
+cd "$(dirname "$0")"; mkdir -p build
+
+if ! swift build -c release --arch arm64 > build/compile.log 2>&1; then
+  grep -E "error:" build/compile.log | sort -u; echo "build failed"; exit 1
+fi
+BIN="$(swift build -c release --arch arm64 --show-bin-path)/Squeeze"
+[[ -x $BIN ]] || { echo "build failed"; exit 1; }
+
+APP=build/Squeeze.app
+rm -rf $APP
+mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
+cp $BIN $APP/Contents/MacOS/Squeeze
+
+if [[ ! -f build/AppIcon.icns ]]; then
+  swift scripts/make-icon.swift build/AppIcon.iconset >/dev/null
+  iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
+  rm -rf build/AppIcon.iconset
+fi
+cp build/AppIcon.icns $APP/Contents/Resources/AppIcon.icns
+
+cat > $APP/Contents/Info.plist <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Squeeze</string>
+  <key>CFBundleDisplayName</key><string>Squeeze</string>
+  <key>CFBundleIdentifier</key><string>local.squeeze.app</string>
+  <key>CFBundleExecutable</key><string>Squeeze</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>local.squeeze.url</string>
+    <key>CFBundleURLSchemes</key><array><string>squeeze</string></array>
+  </dict></array>
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key><string>Media</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
+  </dict></array>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Optimise with Squeeze</string></dict>
+      <key>NSMessage</key><string>optimiseFiles</string>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSSendFileTypes</key><array><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Optimise Aggressively with Squeeze</string></dict>
+      <key>NSMessage</key><string>optimiseFilesAggressive</string>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSSendFileTypes</key><array><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Downscale 50% with Squeeze</string></dict>
+      <key>NSMessage</key><string>downscaleFiles</string>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSSendFileTypes</key><array><string>public.image</string><string>public.movie</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+
+codesign --force --sign - $APP >/dev/null 2>&1
+echo "Built $APP"
+
+if [[ "${1:-}" == "--zip" ]]; then
+  rm -f build/Squeeze.zip
+  ditto -c -k --sequesterRsrc --keepParent $APP build/Squeeze.zip
+  echo "Packaged build/Squeeze.zip"
+fi
+
+if [[ "${1:-}" == "--install" ]]; then
+  pkill -x Squeeze 2>/dev/null || true
+  rm -rf /Applications/Squeeze.app
+  cp -R $APP /Applications/
+  /System/Library/CoreServices/pbs -update 2>/dev/null || true
+  echo "Installed to /Applications/Squeeze.app"
+fi

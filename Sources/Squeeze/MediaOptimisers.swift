@@ -1,0 +1,170 @@
+import Foundation
+import AVFoundation
+import PDFKit
+
+/// Videos go through ffmpeg using Apple's VideoToolbox *hardware* encoder and decoder,
+/// so the CPU mostly idles while the media engine does the work.
+enum VideoOptimiser {
+    struct Info { var fps: Double = 0; var hasAudio = true; var width = 0; var height = 0 }
+
+    static func info(_ url: URL) -> Info {
+        let asset = AVURLAsset(url: url)
+        let sem = DispatchSemaphore(value: 0)
+        var info = Info()
+        Task.detached {
+            if let v = try? await asset.loadTracks(withMediaType: .video).first {
+                info.fps = Double((try? await v.load(.nominalFrameRate)) ?? 0)
+                if let s = try? await v.load(.naturalSize) { info.width = Int(abs(s.width)); info.height = Int(abs(s.height)) }
+            }
+            info.hasAudio = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 15)
+        return info
+    }
+
+    static func cropFilter(_ c: CropSpec) -> String {
+        let ar = c.w / c.h
+        var f = "crop=w=trunc(min(iw\\,ih*\(ar))/2)*2:h=trunc(min(ih\\,iw/\(ar))/2)*2"
+        if c.exact { f += ",scale=w=\(Int(c.w)):h=\(Int(c.h)):force_original_aspect_ratio=decrease:force_divisible_by=2" }
+        return f
+    }
+
+    static func atempo(_ s: Double) -> String {
+        var parts: [String] = []
+        var r = s
+        while r > 2.0 { parts.append("atempo=2.0"); r /= 2 }
+        while r < 0.5 { parts.append("atempo=0.5"); r /= 0.5 }
+        parts.append("atempo=\(r)")
+        return parts.joined(separator: ",")
+    }
+
+    static func run(_ input: URL, _ o: Options, _ work: URL) throws -> URL {
+        guard let ff = Tools.ffmpeg else {
+            if o.isTransform { throw OptError("This video action needs ffmpeg (brew install ffmpeg)") }
+            return try avFoundationExport(input, work)
+        }
+        let inf = info(input)
+        let base = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-threads", "2",
+                    "-hwaccel", "videotoolbox", "-i", input.path]
+
+        if o.convert == "gif" {
+            let out = work.appendingPathComponent("out.gif")
+            var vf: [String] = []
+            if let c = o.crop { vf.append(cropFilter(c)) }
+            if let s = o.speed { vf.append("setpts=PTS/\(s)") }
+            vf.append("fps=\(o.aggressive ? 10 : 15)")
+            let maxW = Int(Double(o.aggressive ? 480 : 720) * (o.downscale ?? 1))
+            vf.append("scale=w=min(\(maxW)\\,iw):h=-2:flags=lanczos")
+            vf.append("split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle")
+            let r = try Tools.run(ff, base + ["-vf", vf.joined(separator: ","), "-an", "-loop", "0", out.path])
+            guard r.status == 0 else { throw OptError("ffmpeg: \(r.stderr)") }
+            return out
+        }
+
+        let inExt = normExt(input.pathExtension)
+        let outExt = o.convert ?? (["mp4", "mov", "m4v"].contains(inExt) ? inExt : "mp4")
+        let out = work.appendingPathComponent("out.\(outExt)")
+        let codec = o.convert == "mp4" ? "h264" : Prefs.videoCodec
+
+        var vf: [String] = []
+        if let c = o.crop { vf.append(cropFilter(c)) }
+        if let f = o.downscale { vf.append("scale=trunc(iw*\(f)/2)*2:trunc(ih*\(f)/2)*2") }
+        let cap = o.maxFPS ?? (Prefs.videoMaxFPS > 0 ? Prefs.videoMaxFPS : nil)
+        if let cap, inf.fps > Double(cap) + 0.5 { vf.append("fps=\(cap)") }
+        if let s = o.speed { vf.append("setpts=PTS/\(s)") }
+
+        var args = base + ["-map", "0:v:0"]
+        if !vf.isEmpty { args += ["-vf", vf.joined(separator: ",")] }
+
+        let q = o.aggressive ? max(20, Prefs.videoQuality - 15) : Prefs.videoQuality
+        if codec == "h264" {
+            args += ["-c:v", "h264_videotoolbox", "-q:v", String(q), "-pix_fmt", "yuv420p"]
+        } else {
+            args += ["-c:v", "hevc_videotoolbox", "-q:v", String(q), "-tag:v", "hvc1"]
+        }
+
+        let dropAudio = o.removeAudio || Prefs.videoRemoveAudio || !inf.hasAudio
+        if dropAudio {
+            args += ["-an"]
+        } else {
+            args += ["-map", "0:a:0?"]
+            if let s = o.speed { args += ["-af", atempo(s)] }
+            args += ["-c:a", "aac_at", "-b:a", o.aggressive ? "96k" : "128k"]
+        }
+        args += ["-map_metadata", Prefs.stripMetadata ? "-1" : "0", "-movflags", "+faststart", out.path]
+
+        let r = try Tools.run(ff, args)
+        guard r.status == 0 else { throw OptError("ffmpeg: \(r.stderr)") }
+        return out
+    }
+
+    /// No-ffmpeg fallback: AVFoundation HEVC export (also hardware-encoded).
+    static func avFoundationExport(_ input: URL, _ work: URL) throws -> URL {
+        let out = work.appendingPathComponent("out.mov")
+        guard let s = AVAssetExportSession(asset: AVURLAsset(url: input), presetName: AVAssetExportPresetHEVCHighestQuality) else {
+            throw OptError("Can't export this video")
+        }
+        s.outputURL = out
+        s.outputFileType = .mov
+        s.shouldOptimizeForNetworkUse = true
+        let sem = DispatchSemaphore(value: 0)
+        s.exportAsynchronously { sem.signal() }
+        sem.wait()
+        guard s.status == .completed else { throw OptError(s.error?.localizedDescription ?? "Export failed") }
+        return out
+    }
+}
+
+/// PDFs: Ghostscript when installed (best results), otherwise PDFKit's built-in image
+/// recompression – the same engine as Preview's "Reduce File Size".
+enum PDFOptimiser {
+    static func run(_ input: URL, _ o: Options, _ work: URL) throws -> URL {
+        var src = input
+        if let c = o.crop { src = try crop(input, c, work) }
+        let out = work.appendingPathComponent("out.pdf")
+
+        if let gs = Tools.gs {
+            let level = o.aggressive ? "screen" : Prefs.pdfLevel
+            // The presets alone leave already-JPEG images untouched (Ghostscript 10 passes them
+            // through, often making files *bigger*), so downsampling and re-encoding are explicit.
+            let dpi = level == "printer" ? 300 : level == "screen" ? 72 : 150
+            var args = ["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite",
+                        "-dCompatibilityLevel=1.6", "-dPDFSETTINGS=/\(level)",
+                        "-dDetectDuplicateImages=true", "-dCompressFonts=true", "-dSubsetFonts=true",
+                        "-dPassThroughJPEGImages=false"]
+            for kind in ["Color", "Gray"] {
+                args += ["-dDownsample\(kind)Images=true", "-d\(kind)ImageResolution=\(dpi)",
+                         "-d\(kind)ImageDownsampleThreshold=1.0", "-d\(kind)ImageDownsampleType=/Bicubic",
+                         "-dAutoFilter\(kind)Images=false", "-d\(kind)ImageFilter=/DCTEncode"]
+            }
+            let r = try Tools.run(gs, args + ["-sOutputFile=\(out.path)", src.path])
+            guard r.status == 0 else { throw OptError("Ghostscript: \(r.stderr)") }
+        } else {
+            guard let doc = PDFDocument(url: src) else { throw OptError("Can't read PDF") }
+            if doc.isLocked { throw OptError("PDF is password protected") }
+            var opts: [PDFDocumentWriteOption: Any] = [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true]
+            if o.aggressive { opts[.burnInAnnotationsOption] = true }
+            guard doc.write(to: out, withOptions: opts) else { throw OptError("PDF write failed") }
+        }
+        if o.crop != nil && fileSize(out) >= fileSize(src) { return src }
+        return out
+    }
+
+    static func crop(_ input: URL, _ c: CropSpec, _ work: URL) throws -> URL {
+        guard let doc = PDFDocument(url: input) else { throw OptError("Can't read PDF") }
+        if doc.isLocked { throw OptError("PDF is password protected") }
+        for i in 0..<doc.pageCount {
+            guard let page = doc.page(at: i) else { continue }
+            let box = page.bounds(for: .mediaBox)
+            let rotated = page.rotation % 180 != 0
+            let ar = rotated ? c.h / c.w : c.w / c.h
+            var w = box.width, h = box.width / ar
+            if h > box.height { h = box.height; w = box.height * ar }
+            page.setBounds(CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h), for: .cropBox)
+        }
+        let out = work.appendingPathComponent("cropped.pdf")
+        guard doc.write(to: out) else { throw OptError("PDF crop failed") }
+        return out
+    }
+}

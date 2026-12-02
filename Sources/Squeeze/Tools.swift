@@ -1,0 +1,92 @@
+import Foundation
+
+struct OptError: LocalizedError {
+    let msg: String
+    init(_ m: String) { msg = m }
+    var errorDescription: String? { msg }
+}
+
+/// Thrown when optimisation produced nothing smaller – the original is left untouched.
+struct Unchanged: Error {}
+
+/// External command-line encoders. All optional: Squeeze falls back to macOS
+/// frameworks (ImageIO / PDFKit / AVFoundation) when a tool is missing.
+enum Tools {
+    private static let searchPaths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin"]
+    private(set) static var paths: [String: String] = [:]
+    static let known = ["pngquant", "jpegoptim", "gifsicle", "ffmpeg", "gs", "cwebp"]
+
+    static func refresh() {
+        var found: [String: String] = [:]
+        for name in known {
+            for dir in searchPaths {
+                let p = "\(dir)/\(name)"
+                if FileManager.default.isExecutableFile(atPath: p) { found[name] = p; break }
+            }
+        }
+        paths = found
+    }
+
+    static var pngquant: String? { paths["pngquant"] }
+    static var jpegoptim: String? { paths["jpegoptim"] }
+    static var gifsicle: String? { paths["gifsicle"] }
+    static var ffmpeg: String? { paths["ffmpeg"] }
+    static var gs: String? { paths["gs"] }
+    static var cwebp: String? { paths["cwebp"] }
+
+    struct Result { let status: Int32; let stderr: String }
+
+    /// Runs a tool and blocks the calling (background) thread until it exits.
+    /// In low-impact mode the tool is wrapped in `taskpolicy -b`, which gives it
+    /// Darwin background priority: efficiency cores only on Apple Silicon,
+    /// throttled disk I/O, and it yields to anything you are actively doing.
+    @discardableResult
+    static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 3 * 3600) throws -> Result {
+        let fm = FileManager.default
+        let p = Process()
+        if Prefs.lowImpact, fm.isExecutableFile(atPath: "/usr/sbin/taskpolicy") {
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/taskpolicy")
+            p.arguments = ["-b", exe] + args
+        } else {
+            p.executableURL = URL(fileURLWithPath: exe)
+            p.arguments = args
+        }
+        let errURL = fm.temporaryDirectory.appendingPathComponent("squeeze-\(UUID().uuidString).log")
+        fm.createFile(atPath: errURL.path, contents: nil)
+        defer { try? fm.removeItem(at: errURL) }
+        let errHandle = try FileHandle(forWritingTo: errURL)
+        p.standardError = errHandle
+        p.standardOutput = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+
+        let sem = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in sem.signal() }
+        try p.run()
+        if sem.wait(timeout: .now() + timeout) == .timedOut {
+            p.terminate()
+            try? errHandle.close()
+            throw OptError("\((exe as NSString).lastPathComponent) timed out")
+        }
+        try? errHandle.close()
+        let err = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
+        return Result(status: p.terminationStatus, stderr: String(err.trimmingCharacters(in: .whitespacesAndNewlines).suffix(400)))
+    }
+
+    static var brewCommand: String {
+        let missing = [("pngquant", "pngquant"), ("jpegoptim", "jpegoptim"), ("gifsicle", "gifsicle"),
+                       ("gs", "ghostscript"), ("ffmpeg", "ffmpeg"), ("cwebp", "webp")]
+            .filter { paths[$0.0] == nil }.map { $0.1 }
+        return missing.isEmpty ? "" : "brew install " + missing.joined(separator: " ")
+    }
+}
+
+/// Extended attribute marking a file as already optimised, so watchers never loop on it.
+enum Marker {
+    static let name = "local.squeeze.optimised"
+    static func isSet(_ url: URL) -> Bool { getxattr(url.path, name, nil, 0, 0, 0) >= 0 }
+    static func set(_ url: URL) { _ = "1".withCString { setxattr(url.path, name, $0, 1, 0, 0) } }
+}
+
+func fileSize(_ url: URL) -> Int64 {
+    ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+}

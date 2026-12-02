@@ -1,0 +1,33 @@
+name: Build & release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Squeeze.app
+        run: ./build.sh --zip
+      - name: Show build log on failure
+        if: failure()
+        run: cat build/compile.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Squeeze
+          path: build/Squeeze.zip
+      - name: Attach to GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "Squeeze $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" build/Squeeze.zip --clobber
