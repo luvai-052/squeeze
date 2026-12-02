@@ -66,4 +66,4 @@ fi
 
 say "Starting Squeeze – look for its icon in the menu bar"
 open "$APP"
-print "\nUninstall any time with:  rm -rf  \"\$HOME/Library/Application Support/Squeeze\""
+print "\nUninstall any time with:  rm -rf $APP \"\$HOME/Library/Application Support/Squeeze\""
