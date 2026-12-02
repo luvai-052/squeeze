@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let drags = DragWatcher()
     private var settingsWindow: NSWindow?
     private var configSignature = ""
+    /// "realpath|kind" pairs from Settings → Automatic (rules and screenshots add their own folders)
+    private var plainWatch: Set<String> = []
     private var prefsDebounce: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -16,10 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.global(qos: .background).async { Engine.shared.cleanup() }
 
         Engine.shared.onUpdate = { [weak self] item in self?.handleUpdate(item) }
-        folders.onFile = { url in
-            guard AppDelegate.autoAllowed(url) else { return }
-            Engine.shared.optimise(url, source: .watcher)
-        }
+        folders.onFile = { [weak self] url, app in self?.handleArrival(url, app: app) }
         drags.onDragStart = { DropZone.shared.show() }
         drags.onDragEnd = { DropZone.shared.hide() }
 
@@ -46,6 +45,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return fileSize(url) <= Prefs.maxBytes(for: kind)
     }
 
+    /// A new file landed in a watched folder: rules first, then the screenshot workflow,
+    /// then plain optimisation if that folder is watched for this kind of file.
+    private func handleArrival(_ url: URL, app: String?) {
+        guard let kind = MediaKind.of(url), AppDelegate.autoAllowed(url) else { return }
+        let parent = FolderWatcher.canonical(url.deletingLastPathComponent().path)
+        let shot = kind == .image && Screenshots.isScreenshot(url)
+        if let rule = RulesStore.shared.first(matching: url, kind: kind, folder: parent, screenshot: shot) {
+            let (o, p) = rule.plan(app: app)
+            Engine.shared.optimise(url, options: o, source: .watcher, post: p)
+        } else if shot && Prefs.d.bool(forKey: K.ssEnabled) && parent == FolderWatcher.canonical(Screenshots.folder) {
+            let (o, p) = Screenshots.plan(for: url, app: app)
+            Engine.shared.optimise(url, options: o, source: .watcher, post: p)
+        } else if plainWatch.contains("\(parent)|\(kind)") {
+            Engine.shared.optimise(url, source: .watcher)
+        }
+    }
+
     // MARK: Config
 
     private func applyConfig(force: Bool) {
@@ -54,6 +70,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if d.bool(forKey: K.watchImages) { watch += Prefs.folders(K.imageFolders).map { ($0, .image) } }
         if d.bool(forKey: K.watchVideos) { watch += Prefs.folders(K.videoFolders).map { ($0, .video) } }
         if d.bool(forKey: K.watchPDFs) { watch += Prefs.folders(K.pdfFolders).map { ($0, .pdf) } }
+        plainWatch = Set(watch.map { "\(FolderWatcher.canonical($0.folder))|\($0.kind)" })
+        if d.bool(forKey: K.ssEnabled) { watch.append((Screenshots.folder, .image)) }
+        watch += RulesStore.shared.watchList
         let paused = Prefs.paused
         let sig = [watch.map { "\($0.folder)|\($0.kind)" }.joined(separator: ","),
                    "\(paused)", "\(d.bool(forKey: K.clipboardEnabled))", "\(d.bool(forKey: K.hotkeys))",
@@ -83,9 +102,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Results
 
     private func handleUpdate(_ item: Item) {
-        HUD.shared.update(item)
+        Batches.shared.update(item)
+        if item.batch == nil { HUD.shared.update(item) }
         updateIcon()
-        guard item.status == .done else { return }
+        if let p = item.post, p.copyToClipboard, item.status == .done || item.status == .unchanged {
+            var url = item.output
+            if p.trashAfterCopy {
+                // The file stays pasteable from the Trash; the Desktop stays clean.
+                var trashed: NSURL?
+                if (try? FileManager.default.trashItem(at: url, resultingItemURL: &trashed)) != nil, let t = trashed as URL? { url = t }
+            }
+            Clipboard.write(url)
+            return
+        }
+        guard item.status == .done, item.batch == nil else { return }
         if item.source == .clipboard || Prefs.autoCopy { Clipboard.write(item.output) }
     }
 
@@ -141,8 +171,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Optimise clipboard  ⌃⇧C", #selector(menuClipboard))
         add(menu, "Optimise clipboard aggressively  ⌃⇧A", #selector(menuClipboardAggressive))
         add(menu, "Downscale clipboard 50%  ⌃⇧D", #selector(menuClipboardDownscale))
+        let fit = NSMenu()
+        for t in TargetPreset.all {
+            let mi = NSMenuItem(title: t.label, action: #selector(menuFitClipboard(_:)), keyEquivalent: "")
+            mi.representedObject = t.bytes
+            mi.target = self
+            fit.addItem(mi)
+        }
+        let fitItem = NSMenuItem(title: "Fit clipboard for", action: nil, keyEquivalent: "")
+        fitItem.submenu = fit
+        menu.addItem(fitItem)
+        menu.addItem(.separator())
         add(menu, "Optimise files…", #selector(menuOpenFiles))
         add(menu, "Optimise files aggressively…", #selector(menuOpenFilesAggressive))
+        add(menu, "Optimise a whole folder…", #selector(menuOpenFolder))
+        if let b = Batches.shared.active, !b.isDone {
+            let i = NSMenuItem(title: "Bulk: \(b.finished) of \(b.total) done – Stop", action: #selector(menuStopBatch), keyEquivalent: "")
+            i.target = self
+            menu.addItem(i)
+        }
 
         let recent = Engine.shared.recent.prefix(10)
         if !recent.isEmpty {
@@ -183,17 +230,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func menuOpenFiles() { pickFiles(Options()) }
     @objc private func menuOpenFilesAggressive() { pickFiles(Options(aggressive: true)) }
+    @objc private func menuOpenFolder() { pickFolder(Options()) }
+    @objc private func menuStopBatch() { Batches.shared.cancel() }
+    @objc private func menuFitClipboard(_ sender: NSMenuItem) {
+        guard let b = sender.representedObject as? Int64 else { return }
+        var o = Options(); o.targetBytes = b
+        clipboard.optimiseNow(o)
+    }
+
+    func pickFolder(_ o: Options) {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.allowsMultipleSelection = true
+        p.prompt = "Optimise"
+        p.message = "Every image, video and PDF inside (including subfolders) will be optimised in place. Originals are backed up."
+        NSApp.activate()
+        guard p.runModal() == .OK else { return }
+        Batches.shared.start(p.urls, options: o)
+    }
+
+    /// Few files → result cards; folders or many files → bulk mode with one progress panel.
+    static func route(_ urls: [URL], _ o: Options) {
+        let dirs = urls.filter(\.isDirectoryOnDisk)
+        let files = urls.filter { !$0.isDirectoryOnDisk && MediaKind.of($0) != nil }
+        if !dirs.isEmpty || files.count > 5 {
+            Batches.shared.start(urls, options: o)
+        } else {
+            files.forEach { Engine.shared.optimise($0, options: o, source: .manual) }
+        }
+    }
 
     func optimiseClipboard(_ o: Options) { clipboard.optimiseNow(o) }
 
     func pickFiles(_ o: Options) {
         let p = NSOpenPanel()
         p.allowsMultipleSelection = true
-        p.canChooseDirectories = false
-        p.allowedContentTypes = [.image, .movie, .pdf]
+        p.canChooseDirectories = true
+        p.allowedContentTypes = [.image, .movie, .pdf, .folder]
         NSApp.activate()
         guard p.runModal() == .OK else { return }
-        p.urls.forEach { Engine.shared.optimise($0, options: o, source: .manual) }
+        AppDelegate.route(p.urls, o)
     }
 
     @objc func openSettings() {
@@ -219,13 +296,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Open files / URL scheme
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            if url.isFileURL {
-                Engine.shared.optimise(url, source: .manual)
-            } else if url.scheme == "squeeze" {
-                handleURL(url)
-            }
-        }
+        let files = urls.filter(\.isFileURL)
+        if !files.isEmpty { AppDelegate.route(files, Options()) }
+        for url in urls where url.scheme == "squeeze" { handleURL(url) }
     }
 
     /// squeeze://optimise?path=/a.png&path=/b.mov&aggressive=1&downscale=0.5&convert=jpg&crop=16:9
@@ -242,14 +315,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         o.removeAudio = ["1", "true", "yes"].contains(v("removeAudio") ?? v("remove-audio") ?? "")
         o.speed = v("speed").flatMap(Double.init)
         o.maxFPS = v("fps").flatMap(Int.init)
+        o.targetBytes = v("target").flatMap(TargetPreset.parse)
         switch url.host ?? "" {
         case "optimise", "optimize":
-            for p in q where p.name == "path" {
-                if let path = p.value { Engine.shared.optimise(URL(fileURLWithPath: (path as NSString).expandingTildeInPath), options: o, source: .manual) }
-            }
+            let paths = q.filter { $0.name == "path" }.compactMap(\.value)
+                .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            AppDelegate.route(paths, o)
         case "clipboard": clipboard.optimiseNow(o)
         case "settings":
             if let p = v("pane").flatMap(Pane.init(rawValue:)) { SettingsModel.shared.pane = p }
+            if v("rule") == "first" { SettingsModel.shared.openRule = RulesStore.shared.rules.first?.id }
             openSettings()
             // debug: squeeze://settings?pane=images&snapshot=/tmp/x.png renders the window to a PNG
             if let out = v("snapshot") {
@@ -282,6 +357,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func serviceFiles(_ pb: NSPasteboard, _ o: Options) {
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        for u in urls where MediaKind.of(u) != nil { Engine.shared.optimise(u, options: o, source: .manual) }
+        AppDelegate.route(urls, o)
     }
 }

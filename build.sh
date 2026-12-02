@@ -33,8 +33,8 @@ cat > $APP/Contents/Info.plist <<'PLIST'
   <key>CFBundleExecutable</key><string>Squeeze</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.1</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -57,13 +57,13 @@ cat > $APP/Contents/Info.plist <<'PLIST'
       <key>NSMenuItem</key><dict><key>default</key><string>Optimise with Squeeze</string></dict>
       <key>NSMessage</key><string>optimiseFiles</string>
       <key>NSRequiredContext</key><dict/>
-      <key>NSSendFileTypes</key><array><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
+      <key>NSSendFileTypes</key><array><string>public.folder</string><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
     </dict>
     <dict>
       <key>NSMenuItem</key><dict><key>default</key><string>Optimise Aggressively with Squeeze</string></dict>
       <key>NSMessage</key><string>optimiseFilesAggressive</string>
       <key>NSRequiredContext</key><dict/>
-      <key>NSSendFileTypes</key><array><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
+      <key>NSSendFileTypes</key><array><string>public.folder</string><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
     </dict>
     <dict>
       <key>NSMenuItem</key><dict><key>default</key><string>Downscale 50% with Squeeze</string></dict>

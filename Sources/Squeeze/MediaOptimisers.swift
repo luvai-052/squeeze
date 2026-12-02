@@ -5,7 +5,7 @@ import PDFKit
 /// Videos go through ffmpeg using Apple's VideoToolbox *hardware* encoder and decoder,
 /// so the CPU mostly idles while the media engine does the work.
 enum VideoOptimiser {
-    struct Info { var fps: Double = 0; var hasAudio = true; var width = 0; var height = 0 }
+    struct Info { var fps: Double = 0; var hasAudio = true; var width = 0; var height = 0; var duration: Double = 0 }
 
     static func info(_ url: URL) -> Info {
         let asset = AVURLAsset(url: url)
@@ -17,6 +17,7 @@ enum VideoOptimiser {
                 if let s = try? await v.load(.naturalSize) { info.width = Int(abs(s.width)); info.height = Int(abs(s.height)) }
             }
             info.hasAudio = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
+            if let d = try? await asset.load(.duration) { info.duration = d.seconds.isFinite ? d.seconds : 0 }
             sem.signal()
         }
         _ = sem.wait(timeout: .now() + 15)
@@ -65,11 +66,16 @@ enum VideoOptimiser {
         let inExt = normExt(input.pathExtension)
         let outExt = o.convert ?? (["mp4", "mov", "m4v"].contains(inExt) ? inExt : "mp4")
         let out = work.appendingPathComponent("out.\(outExt)")
-        let codec = o.convert == "mp4" ? "h264" : Prefs.videoCodec
+        // Bitrate-targeted files are for sharing: H.264 plays everywhere (Discord, WhatsApp, mail)
+        let codec = (o.convert == "mp4" || o.videoBitrateK != nil) ? "h264" : Prefs.videoCodec
 
         var vf: [String] = []
         if let c = o.crop { vf.append(cropFilter(c)) }
         if let f = o.downscale { vf.append("scale=trunc(iw*\(f)/2)*2:trunc(ih*\(f)/2)*2") }
+        if let mh = o.maxHeight, min(inf.width, inf.height) > mh {
+            // cap the short side, so portrait phone videos are handled the same way
+            vf.append(inf.width >= inf.height ? "scale=-2:\(mh)" : "scale=\(mh):-2")
+        }
         let cap = o.maxFPS ?? (Prefs.videoMaxFPS > 0 ? Prefs.videoMaxFPS : nil)
         if let cap, inf.fps > Double(cap) + 0.5 { vf.append("fps=\(cap)") }
         if let s = o.speed { vf.append("setpts=PTS/\(s)") }
@@ -78,10 +84,16 @@ enum VideoOptimiser {
         if !vf.isEmpty { args += ["-vf", vf.joined(separator: ",")] }
 
         let q = o.aggressive ? max(20, Prefs.videoQuality - 15) : Prefs.videoQuality
-        if codec == "h264" {
-            args += ["-c:v", "h264_videotoolbox", "-q:v", String(q), "-pix_fmt", "yuv420p"]
+        let rate: [String]
+        if let b = o.videoBitrateK {
+            rate = ["-b:v", "\(b)k", "-maxrate", "\(b * 3 / 2)k", "-bufsize", "\(b * 2)k"]
         } else {
-            args += ["-c:v", "hevc_videotoolbox", "-q:v", String(q), "-tag:v", "hvc1"]
+            rate = ["-q:v", String(q)]
+        }
+        if codec == "h264" {
+            args += ["-c:v", "h264_videotoolbox"] + rate + ["-pix_fmt", "yuv420p"]
+        } else {
+            args += ["-c:v", "hevc_videotoolbox"] + rate + ["-tag:v", "hvc1"]
         }
 
         let dropAudio = o.removeAudio || Prefs.videoRemoveAudio || !inf.hasAudio
@@ -90,7 +102,7 @@ enum VideoOptimiser {
         } else {
             args += ["-map", "0:a:0?"]
             if let s = o.speed { args += ["-af", atempo(s)] }
-            args += ["-c:a", "aac_at", "-b:a", o.aggressive ? "96k" : "128k"]
+            args += ["-c:a", "aac_at", "-b:a", o.videoBitrateK != nil ? "96k" : (o.aggressive ? "96k" : "128k")]
         }
         args += ["-map_metadata", Prefs.stripMetadata ? "-1" : "0", "-movflags", "+faststart", out.path]
 
@@ -128,7 +140,7 @@ enum PDFOptimiser {
             let level = o.aggressive ? "screen" : Prefs.pdfLevel
             // The presets alone leave already-JPEG images untouched (Ghostscript 10 passes them
             // through, often making files *bigger*), so downsampling and re-encoding are explicit.
-            let dpi = level == "printer" ? 300 : level == "screen" ? 72 : 150
+            let dpi = o.pdfDPI ?? (level == "printer" ? 300 : level == "screen" ? 72 : 150)
             var args = ["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite",
                         "-dCompatibilityLevel=1.6", "-dPDFSETTINGS=/\(level)",
                         "-dDetectDuplicateImages=true", "-dCompressFonts=true", "-dSubsetFonts=true",

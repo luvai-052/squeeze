@@ -55,6 +55,14 @@ struct Options: Hashable {
     var removeAudio = false
     var speed: Double? = nil
     var maxFPS: Int? = nil
+    /// Fit the result under this many bytes (share presets: Discord, WhatsApp, email…)
+    var targetBytes: Int64? = nil
+    /// Internal knobs used by size targeting and rules
+    var quality: Double? = nil        // overrides the JPEG/HEIC/AVIF quality
+    var videoBitrateK: Int? = nil     // constant-bitrate video instead of constant quality
+    var maxHeight: Int? = nil         // cap video height (keeps aspect)
+    var pdfDPI: Int? = nil            // overrides the PDF image resolution
+    var skipOptimise = false          // rules that only rename / move
 
     /// A transform is kept even when the file gets bigger (the user asked for it).
     var isTransform: Bool {
@@ -92,6 +100,19 @@ func normExt(_ e: String) -> String {
 
 enum Source { case clipboard, clipboardFile, watcher, manual }
 
+/// What happens to a file after it's been optimised (rules and the screenshot workflow).
+struct PostActions: Hashable {
+    var renameTemplate: String? = nil
+    var moveTo: String? = nil
+    var monthlyFolders = false
+    var copyToClipboard = false
+    var trashAfterCopy = false
+    /// Automatic conversions replace the file: the original goes to the Trash (and Backups)
+    var trashOriginalAfterConvert = false
+    var app: String? = nil
+    var date = Date()
+}
+
 enum Status: Equatable {
     case working, done, unchanged, restored
     case failed(String)
@@ -108,6 +129,8 @@ struct Item: Identifiable {
     var source: Source
     var options: Options
     var status: Status = .working
+    var post: PostActions? = nil
+    var batch: UUID? = nil
 
     var savedFraction: Double { oldSize > 0 ? 1 - Double(newSize) / Double(oldSize) : 0 }
 }
@@ -158,10 +181,13 @@ final class Engine {
     // MARK: - Public API (main thread)
 
     @discardableResult
-    func optimise(_ url: URL, options: Options = Options(), source: Source) -> UUID? {
+    func optimise(_ url: URL, options: Options = Options(), source: Source,
+                  post: PostActions? = nil, batch: UUID? = nil) -> UUID? {
         guard let kind = MediaKind.of(url) else { return nil }
-        let item = Item(id: UUID(), original: url, output: url, kind: kind, source: source,
+        var item = Item(id: UUID(), original: url, output: url, kind: kind, source: source,
                         options: options.sanitised(for: kind, ext: url.pathExtension))
+        item.post = post
+        item.batch = batch
         submit(item, input: url, previousOutput: nil)
         return item.id
     }
@@ -216,7 +242,13 @@ final class Engine {
         let q = item.kind == .image ? imageQueue : heavyQueue
         q.addOperation { [self] in
             var it = item
-            self.execute(&it, input: input, previousOutput: previousOutput, makeBackup: Prefs.backups)
+            if let b = it.batch, Batches.shared.isCancelled(b) {
+                it.status = .unchanged
+                it.newSize = it.oldSize
+            } else {
+                self.execute(&it, input: input, previousOutput: previousOutput, makeBackup: Prefs.backups)
+                if previousOutput == nil { self.applyPost(&it) }
+            }
             DispatchQueue.main.async { self.publish(it) }
         }
     }
@@ -239,17 +271,28 @@ final class Engine {
         guard fm.fileExists(atPath: input.path) else { throw OptError("File not found") }
         let inSize = fileSize(input)
         it.oldSize = inSize
+        if it.options.skipOptimise { throw Unchanged() }
         if it.backup == nil && makeBackup { it.backup = try? backup(input) }
 
         let work = tmpRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
 
-        let produced: URL
-        switch it.kind {
-        case .image: produced = try ImageOptimiser.run(input, it.options, work)
-        case .video: produced = try VideoOptimiser.run(input, it.options, work)
-        case .pdf: produced = try PDFOptimiser.run(input, it.options, work)
+        var produced: URL
+        let target = it.options.targetBytes
+        if let t = target, it.kind != .image, inSize > t {
+            // Videos and PDFs aim straight at a computed bitrate / resolution –
+            // a normal pass first would waste a full (slow) encode
+            produced = try SizeTarget.fit(it.kind, input, it.options, work, t)
+        } else {
+            switch it.kind {
+            case .image: produced = try ImageOptimiser.run(input, it.options, work)
+            case .video: produced = try VideoOptimiser.run(input, it.options, work)
+            case .pdf: produced = try PDFOptimiser.run(input, it.options, work)
+            }
+            if let t = target, fileSize(produced) > t {
+                produced = try SizeTarget.fit(it.kind, input, it.options, work, t)
+            }
         }
         let newSize = fileSize(produced)
         guard newSize > 0 else { throw OptError("Encoder produced an empty file") }
@@ -267,10 +310,10 @@ final class Engine {
         // Where does the result go?
         let sameExt = normExt(produced.pathExtension) == normExt(it.original.pathExtension)
         var dest: URL
-        if sameExt {
+        if let prev = previousOutput, prev != it.original, normExt(prev.pathExtension) == normExt(produced.pathExtension) {
+            dest = prev   // re-running a converted / renamed / moved result: replace it where it is
+        } else if sameExt {
             dest = it.original
-        } else if let prev = previousOutput, prev != it.original, normExt(prev.pathExtension) == normExt(produced.pathExtension) {
-            dest = prev
         } else {
             dest = Engine.unique(it.original.deletingPathExtension().appendingPathExtension(produced.pathExtension))
         }
@@ -291,6 +334,43 @@ final class Engine {
         it.newSize = fileSize(dest)
         it.status = .done
         Prefs.addSaved(it.oldSize - it.newSize)
+    }
+
+    /// Rename / move / file into monthly folders after the job (rules + screenshots).
+    /// Runs even when the file was already optimal, so filing rules always apply.
+    private func applyPost(_ it: inout Item) {
+        guard let p = it.post else { return }
+        switch it.status { case .done, .unchanged: break; default: return }
+        let fm = FileManager.default
+        if p.trashOriginalAfterConvert, it.status == .done, it.output != it.original, fm.fileExists(atPath: it.original.path) {
+            try? fm.trashItem(at: it.original, resultingItemURL: nil)
+        }
+        let src = it.output
+        guard fm.fileExists(atPath: src.path) else { return }
+        var dir = src.deletingLastPathComponent()
+        if let m = p.moveTo, !m.isEmpty {
+            dir = URL(fileURLWithPath: (m as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        if p.monthlyFolders {
+            let df = DateFormatter(); df.dateFormat = "yyyy-MM"
+            dir = dir.appendingPathComponent(df.string(from: p.date), isDirectory: true)
+        }
+        var name = src.deletingPathExtension().lastPathComponent
+        if let t = p.renameTemplate, !t.isEmpty {
+            name = Template.render(t, original: it.original, app: p.app, date: p.date, kind: it.kind)
+        }
+        let dest = dir.appendingPathComponent(name).appendingPathExtension(src.pathExtension)
+        guard dest.standardizedFileURL != src.standardizedFileURL else { return }
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let final = Engine.unique(dest)
+            try fm.moveItem(at: src, to: final)
+            Marker.set(final)   // never re-process it, even if it lands in a watched folder
+            it.output = final
+        } catch {
+            let msg = error.localizedDescription
+            log.error("post-actions failed: \(msg, privacy: .public)")
+        }
     }
 
     /// Atomic replace: move into a hidden sibling first (handles cross-volume), then rename(2).

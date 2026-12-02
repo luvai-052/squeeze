@@ -59,7 +59,7 @@ All numbers below were measured on an Apple Silicon MacBook. You can reproduce t
 | | Squeeze |
 |---|---|
 | CPU while idle | **0.03 s per 2 min** (0.03% of one core) |
-| Memory | **20 MB** (about 60 MB while the Settings window is open) |
+| Memory | **13 MB** (about 60 MB while the Settings window is open) |
 | Background polling | None: folders are watched by the kernel (FSEvents) |
 | Energy Impact (Activity Monitor) | 0.0 |
 
@@ -101,6 +101,24 @@ xychart-beta
 
 > Low-impact mode trades speed for quiet. On efficiency cores a large PDF takes longer to finish (about 39 s vs Clop's 19 s), but your Mac stays responsive and cool. To go faster, turn it off in **Settings → Battery & CPU**.
 
+## What's new in 1.1
+
+All four run on the existing event-driven watchers, so idle cost is unchanged (re-measured: 0.04 s of CPU over 2 minutes).
+
+<img src="docs/screenshots/rules.png" width="49%" alt="Rules"> <img src="docs/screenshots/screenshots.png" width="49%" alt="Screenshot workflow">
+
+- **Rules.** "When a file like this arrives, do that", like Hazel but for media. Match on type, folder, extension, size or "screenshots only". Then optimise (or not), convert, downscale, fit under a size, rename from a template, move into a folder (optionally by month) or copy to the clipboard. The first matching rule wins. Ready-made templates include *HEIC → JPEG*, *Big videos → under 25 MB* and *File PDFs by month*.
+- **Screenshot workflow.** Rename new screenshots with the date and the app you were looking at (`Screenshot {date} at {time} – {app}`). Save as JPEG or HEIC, downscale Retina shots to 1×, copy to the clipboard (and optionally trash the file), move them into a folder, or file them by month.
+- **Fit under a size.** One click makes a file fit Discord (10 MB), WhatsApp (16 MB), email (25 MB) or a custom limit. It's in the drop zone, on result cards, under *Fit clipboard for* in the menu, and in the CLI (`--target 10MB`). Videos get an exact bitrate, PDFs a computed DPI, and images are scaled and re-encoded until they fit.
+
+  | File | Target | Result | CPU |
+  |---|---:|---:|---:|
+  | Photo, JPEG 4.6 MB | 1 MB | 374 KB | 0.7 s |
+  | Wallpaper, PNG 6.6 MB | 1 MB | 500 KB | 3.2 s |
+  | Scanned PDF, 7 MB | 1 MB | 675 KB | 34 s |
+  | Screen recording, MOV 57 MB | 10 MB | 9.2 MB | 3.4 s |
+- **Bulk folders.** Drop a folder (or more than 5 files), choose *Optimise a whole folder…*, or right-click a folder in Finder. Everything is optimised recursively, with one small progress panel and a Stop button. Files already optimised are skipped, so running it again is instant.
+
 ## Features
 
 <img src="docs/screenshots/automatic.png" width="49%" alt="Automatic settings"> <img src="docs/screenshots/videos.png" width="49%" alt="Video settings">
@@ -109,16 +127,16 @@ xychart-beta
 |---|---|
 | **Clipboard** | Copied images (screenshots, "Copy Image") are optimised before you paste. |
 | **Folder watching** | New images, videos and PDFs in the folders you choose. Defaults are Desktop and Downloads, with per-type size limits. |
-| **Drop zone** | Drag any file and a panel appears with Optimise, Aggressive, Downscale, Remove audio and To JPEG/HEIC/MP4/GIF. |
+| **Drop zone** | Drag any file or folder and a panel appears with Optimise, Aggressive, Downscale, Remove audio, To JPEG/HEIC/MP4/GIF and Fit under Discord/WhatsApp/Email. |
 | **Result cards** | Before → after size, drag the file out, Restore, Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
 | **Images** | PNG (smart palette or lossless), JPEG, HEIC, AVIF, GIF, TIFF and WebP. Convert, downscale, crop and strip metadata. |
 | **Videos** | HEVC or H.264 on the hardware encoder. Downscale, crop, cap FPS, speed up, remove audio, or convert to MP4/MOV/GIF. |
 | **PDFs** | Three levels: print 300 dpi, balanced 150 dpi, or smallest 72 dpi. Crop pages to an aspect ratio. |
 | **Safety** | Originals are backed up as APFS clones, which take no extra space until replaced, and pruned after N days. File dates are kept. Squeeze never re-processes its own output. |
 | **Shortcuts** | ⌃⇧C clipboard · ⌃⇧A aggressive · ⌃⇧D downscale · ⌃⇧R restore last · ⌃⇧P pause |
-| **Finder** | Right-click → Quick Actions → Optimise with Squeeze |
-| **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, … |
-| **Automation** | `squeeze://optimise?path=…`, `squeeze://clipboard`, `squeeze://pause` and `squeeze://resume`, usable from the Shortcuts app |
+| **Finder** | Right-click files or folders → Quick Actions → Optimise with Squeeze |
+| **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, or a whole folder: `squeeze optimise ~/Pictures` |
+| **Automation** | `squeeze://optimise?path=…&target=10MB`, `squeeze://clipboard`, `squeeze://pause` and `squeeze://resume`, usable from the Shortcuts app |
 
 Squeeze works out of the box with macOS's built-in encoders and ffmpeg. These optional tools make files smaller:
 

@@ -245,6 +245,10 @@ struct ActionBar: View {
                         }
                     }
                 }
+                Menu("Fit under") {
+                    ForEach(TargetPreset.all) { t in Button(t.label) { redo { $0.targetBytes = t.bytes } } }
+                    if item.options.targetBytes != nil { Divider(); Button("No size limit") { redo { $0.targetBytes = nil } } }
+                }
                 Menu("Crop to") {
                     ForEach(CropSpec.presets, id: \.self) { c in Button(c.label) { redo { $0.crop = c } } }
                     if item.options.crop != nil { Divider(); Button("No crop") { redo { $0.crop = nil } } }
@@ -302,6 +306,13 @@ struct DropAction: Identifiable {
 
 final class DropZone {
     static let shared = DropZone()
+    /// Share-size targets: "make this fit in a Discord / WhatsApp / email message"
+    static var targetActions: [DropAction] {
+        TargetPreset.all.map { t in
+            var o = Options(); o.targetBytes = t.bytes
+            return DropAction(title: "\(t.title) \(t.mb.formatted()) MB", symbol: t.symbol, options: o)
+        }
+    }
     static let actions: [DropAction] = [
         .init(title: "Optimise", symbol: "wand.and.stars", options: Options()),
         .init(title: "Aggressive", symbol: "bolt.fill", options: Options(aggressive: true)),
@@ -314,16 +325,19 @@ final class DropZone {
     ]
 
     private lazy var panel: FloatingPanel = {
-        let p = FloatingPanel(size: NSSize(width: 372, height: 190))
+        let p = FloatingPanel(size: DropZone.size)
         p.level = .popUpMenu
         p.contentView = NSHostingView(rootView: DropZoneView())
         return p
     }()
 
+    static let size = NSSize(width: 372, height: 300)
+
     func show() {
         guard Prefs.d.bool(forKey: K.dropZone), let screen = NSScreen.main else { return }
+        panel.contentView = NSHostingView(rootView: DropZoneView())   // picks up a changed custom size
         let vf = screen.visibleFrame
-        let size = NSSize(width: 372, height: 190)
+        let size = DropZone.size
         panel.setFrame(NSRect(x: vf.maxX - size.width - 8, y: vf.minY + 8, width: size.width, height: size.height), display: true)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
@@ -341,9 +355,14 @@ struct DropZoneView: View {
     let columns = Array(repeating: GridItem(.fixed(82), spacing: 8), count: 4)
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Drop to optimise").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Text("Drop files or folders").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(DropZone.actions) { DropTile(action: $0) }
+            }
+            Text("Fit under a size").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.top, 4)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(DropZone.targetActions) { DropTile(action: $0) }
             }
         }
         .padding(10)
@@ -366,12 +385,18 @@ struct DropTile: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(targeted.wrappedValue ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.05)))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(targeted.wrappedValue ? Color.accentColor : .clear, lineWidth: 1.5))
         .onDrop(of: [.fileURL], isTargeted: targeted.projectedValue) { providers in
+            // Collect every dropped URL first, so a multi-file drop becomes one batch
+            let group = DispatchGroup()
+            var urls: [URL] = []
+            let lock = NSLock()
             for p in providers {
+                group.enter()
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, MediaKind.of(url) != nil else { return }
-                    DispatchQueue.main.async { Engine.shared.optimise(url, options: action.options, source: .manual) }
+                    if let url { lock.lock(); urls.append(url); lock.unlock() }
+                    group.leave()
                 }
             }
+            group.notify(queue: .main) { AppDelegate.route(urls, action.options) }
             return true
         }
     }

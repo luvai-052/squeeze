@@ -43,6 +43,19 @@ enum K {
     static let hotkeys = "hotkeys"
     static let dropZone = "dropZone"
 
+    static let rules = "rules"
+    static let customTargetMB = "customTargetMB"
+
+    static let ssEnabled = "ssEnabled"
+    static let ssRename = "ssRename"
+    static let ssTemplate = "ssTemplate"
+    static let ssConvert = "ssConvert"            // "" keep | jpg | png | heic
+    static let ssRetina1x = "ssRetina1x"
+    static let ssCopy = "ssCopy"
+    static let ssTrashAfterCopy = "ssTrashAfterCopy"
+    static let ssMoveTo = "ssMoveTo"
+    static let ssMonthly = "ssMonthly"
+
     static let savedBytes = "savedBytes"
     static let optimisedCount = "optimisedCount"
 }
@@ -85,6 +98,16 @@ enum Prefs {
             K.backupDays: 7,
             K.hotkeys: true,
             K.dropZone: true,
+            K.customTargetMB: 5.0,
+            K.ssEnabled: true,
+            K.ssRename: false,
+            K.ssTemplate: "Screenshot {date} at {time} – {app}",
+            K.ssConvert: "",
+            K.ssRetina1x: false,
+            K.ssCopy: false,
+            K.ssTrashAfterCopy: false,
+            K.ssMoveTo: "",
+            K.ssMonthly: false,
             K.savedBytes: 0,
             K.optimisedCount: 0,
         ])

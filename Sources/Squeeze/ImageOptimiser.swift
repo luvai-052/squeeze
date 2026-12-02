@@ -21,6 +21,7 @@ enum ImageOptimiser {
     }
 
     static func quality(_ ext: String, _ o: Options) -> Double {
+        if let q = o.quality, ["jpg", "heic", "avif"].contains(ext) { return q }
         switch ext {
         case "jpg": return o.aggressive ? 0.65 : Prefs.jpegQuality
         case "heic": return o.aggressive ? 0.5 : 0.68
@@ -81,7 +82,8 @@ enum ImageOptimiser {
             let pre = work.appendingPathComponent("pre.png")
             try write(img, to: pre, ext: "png", quality: 1, props: outProps(props, orientationApplied: true))
             let out = work.appendingPathComponent("out.webp")
-            let r = try Tools.run(cwebp, ["-quiet", "-mt", "-q", o.aggressive ? "60" : "80", "-metadata", Prefs.stripMetadata ? "none" : "all", pre.path, "-o", out.path])
+            let wq = o.quality.map { String(Int($0 * 100)) } ?? (o.aggressive ? "60" : "80")
+            let r = try Tools.run(cwebp, ["-quiet", "-mt", "-q", wq, "-metadata", Prefs.stripMetadata ? "none" : "all", pre.path, "-o", out.path])
             guard r.status == 0 else { throw OptError("cwebp failed: \(r.stderr)") }
             return out
         }

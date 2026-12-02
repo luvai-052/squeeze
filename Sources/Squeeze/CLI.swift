@@ -7,7 +7,7 @@ enum CLI {
     Squeeze – optimise images, videos and PDFs
 
     USAGE
-      squeeze optimise <files…> [options]
+      squeeze optimise <files or folders…> [options]
 
     OPTIONS
       -a, --aggressive        stronger lossy compression
@@ -18,10 +18,12 @@ enum CLI {
           --remove-audio      drop audio track (videos)
           --speed X           speed up video, e.g. 2
           --fps N             cap frame rate (videos)
+      -t, --target SIZE       fit under a size, e.g. 10MB (Discord), 25MB (email), 500KB
           --copy              copy the (last) result to the clipboard
           --no-backup         don't keep a backup of the original
 
     Files are optimised in place; conversions are written next to the original.
+    Folders are processed recursively (files Squeeze already optimised are skipped).
     """
 
     static func main(_ args: [String]) -> Int32 {
@@ -44,6 +46,9 @@ enum CLI {
             case "--remove-audio": o.removeAudio = true
             case "--speed": o.speed = next().flatMap(Double.init)
             case "--fps": o.maxFPS = next().flatMap(Int.init)
+            case "-t", "--target":
+                guard let t = next().flatMap(TargetPreset.parse) else { fputs("invalid --target (try 10MB)\n", stderr); return 2 }
+                o.targetBytes = t
             case "--copy": copy = true
             case "--no-backup": backup = false
             case "-h", "--help": print(usage); return 0
@@ -58,9 +63,16 @@ enum CLI {
         Tools.refresh()
         var failures = 0
         var last: URL?
+        var urls: [URL] = []
         for f in files {
             let url = URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL
-            guard MediaKind.of(url) != nil else { print("skip  \(f): unsupported type"); continue }
+            if url.isDirectoryOnDisk { urls += Batches.collect([url]) }
+            else if MediaKind.of(url) != nil { urls.append(url) }
+            else { print("skip  \(f): unsupported type") }
+        }
+        if urls.isEmpty { print("Nothing new to optimise (files Squeeze already optimised are skipped)."); return 0 }
+        var saved: Int64 = 0
+        for url in urls {
             // Same QoS as the app's queues: background (efficiency cores) in low-impact mode
             var it: Item!
             let done = DispatchSemaphore(value: 0)
@@ -73,6 +85,7 @@ enum CLI {
             case .done:
                 let pct = Int((it.savedFraction * 100).rounded())
                 print("done  \(it.output.path): \(formatBytes(it.oldSize)) → \(formatBytes(it.newSize)) (\(pct >= 0 ? "−" : "+")\(abs(pct))%)")
+                saved += it.oldSize - it.newSize
                 last = it.output
             case .unchanged:
                 print("same  \(url.path): already optimal (\(formatBytes(it.oldSize)))")
@@ -83,6 +96,7 @@ enum CLI {
             default: break
             }
         }
+        if urls.count > 1 { print("\n\(urls.count) files, saved \(formatBytes(max(0, saved)))") }
         if copy, let last { Clipboard.write(last) }
         return failures == 0 ? 0 : 1
     }

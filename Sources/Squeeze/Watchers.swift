@@ -118,7 +118,8 @@ final class FolderWatcher {
     private let queue = DispatchQueue(label: "squeeze.fsevents", qos: .utility)
     private var kinds: [String: Set<MediaKind>] = [:]
     private var pending: Set<String> = []
-    var onFile: ((URL) -> Void)?
+    /// URL + the app that was in front when the file appeared (for {app} in rename templates)
+    var onFile: ((URL, String?) -> Void)?
 
     func start(_ config: [(folder: String, kind: MediaKind)]) {
         stop()
@@ -183,20 +184,21 @@ final class FolderWatcher {
         guard Date().timeIntervalSince(newest) < 600 else { return }
 
         pending.insert(path)
-        waitUntilSettled(url, lastSize: -1, tries: 0)
+        let app = NSWorkspace.shared.frontmostApplication?.localizedName
+        waitUntilSettled(url, app: app, lastSize: -1, tries: 0)
     }
 
     /// Wait until the file stops growing (downloads, screen recordings being written).
-    private func waitUntilSettled(_ url: URL, lastSize: Int64, tries: Int) {
+    private func waitUntilSettled(_ url: URL, app: String?, lastSize: Int64, tries: Int) {
         queue.asyncAfter(deadline: .now() + 1.0, qos: .utility) { [weak self] in
             guard let self else { return }
             guard FileManager.default.fileExists(atPath: url.path) else { self.pending.remove(url.path); return }
             let size = fileSize(url)
             if size > 0 && size == lastSize || tries > 600 {
                 self.pending.remove(url.path)
-                DispatchQueue.main.async { self.onFile?(url) }
+                DispatchQueue.main.async { self.onFile?(url, app) }
             } else {
-                self.waitUntilSettled(url, lastSize: size, tries: tries + 1)
+                self.waitUntilSettled(url, app: app, lastSize: size, tries: tries + 1)
             }
         }
     }
@@ -238,7 +240,7 @@ final class DragWatcher {
             lastDragCount = pb.changeCount
             checks = 40
             let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-            if urls.contains(where: { MediaKind.of($0) != nil }) {
+            if urls.contains(where: { MediaKind.of($0) != nil || $0.isDirectoryOnDisk }) {
                 shown = true
                 onDragStart?()
             }

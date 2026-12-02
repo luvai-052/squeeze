@@ -25,7 +25,7 @@ enum Metric {
 }
 
 enum Pane: String, CaseIterable, Identifiable {
-    case overview, general, automatic, images, videos, pdfs, battery, shortcuts, tools
+    case overview, general, automatic, screenshots, rules, images, videos, pdfs, battery, shortcuts, tools
     var id: String { rawValue }
 
     var title: String {
@@ -33,6 +33,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .overview: "Overview"
         case .general: "General"
         case .automatic: "Automatic"
+        case .screenshots: "Screenshots"
+        case .rules: "Rules"
         case .images: "Images"
         case .videos: "Videos"
         case .pdfs: "PDFs"
@@ -47,6 +49,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .overview: "What Squeeze has done for you"
         case .general: "Results, drop zone, clipboard and backups"
         case .automatic: "Folders and clipboard watched in the background"
+        case .screenshots: "Name, convert, file or copy every new screenshot"
+        case .rules: "When a file like this arrives, do that"
         case .images: "Quality and format options for photos and screenshots"
         case .videos: "Hardware-accelerated video encoding"
         case .pdfs: "How hard to compress documents"
@@ -61,6 +65,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .overview: "chart.bar.fill"
         case .general: "gearshape.fill"
         case .automatic: "eye.fill"
+        case .screenshots: "camera.viewfinder"
+        case .rules: "arrow.triangle.branch"
         case .images: "photo.fill"
         case .videos: "film.fill"
         case .pdfs: "doc.richtext.fill"
@@ -75,6 +81,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .overview: brand
         case .general: .gray
         case .automatic: .blue
+        case .screenshots: .teal
+        case .rules: .pink
         case .images: .orange
         case .videos: .purple
         case .pdfs: .red
@@ -88,6 +96,7 @@ enum Pane: String, CaseIterable, Identifiable {
 final class SettingsModel: ObservableObject {
     static let shared = SettingsModel()
     @Published var pane: Pane? = .overview
+    @Published var openRule: UUID? = nil
 }
 
 // MARK: - Root
@@ -102,7 +111,7 @@ struct SettingsView: View {
                     sidebarRow(.overview)
                 }
                 Section("Settings") {
-                    ForEach([Pane.general, .automatic, .battery, .shortcuts], id: \.self) { sidebarRow($0) }
+                    ForEach([Pane.general, .automatic, .screenshots, .rules, .battery, .shortcuts], id: \.self) { sidebarRow($0) }
                 }
                 Section("Formats") {
                     ForEach([Pane.images, .videos, .pdfs], id: \.self) { sidebarRow($0) }
@@ -147,6 +156,8 @@ struct SettingsView: View {
         case .overview: OverviewPane()
         case .general: GeneralPane()
         case .automatic: AutomaticPane()
+        case .screenshots: ScreenshotsPane()
+        case .rules: RulesPane()
         case .images: ImagesPane()
         case .videos: VideosPane()
         case .pdfs: PDFsPane()
@@ -409,6 +420,7 @@ struct OverviewPane: View {
             Card(title: "Quick actions", plain: true) {
                 HStack(spacing: Space.m) {
                     QuickAction(title: "Optimise files", symbol: "plus.square.on.square") { squeezeApp?.pickFiles(Options()) }
+                    QuickAction(title: "Optimise folder", symbol: "folder.badge.gearshape") { squeezeApp?.pickFolder(Options()) }
                     QuickAction(title: "Optimise clipboard", symbol: "doc.on.clipboard") { squeezeApp?.optimiseClipboard(Options()) }
                     QuickAction(title: "Open backups", symbol: "clock.arrow.circlepath") {
                         NSWorkspace.shared.open(Engine.shared.backupRoot)
@@ -528,6 +540,7 @@ struct GeneralPane: View {
     @AppStorage(K.backupDays) var backupDays = 7
     @AppStorage(K.keepDates) var keepDates = true
     @AppStorage(K.stripMetadata) var strip = true
+    @AppStorage(K.customTargetMB) var customMB = 5.0
     let loginItem = State(initialValue: SMAppService.mainApp.status == .enabled)
     let loginError = State<String?>(initialValue: nil)
     let backupSize = State(initialValue: "…")
@@ -564,6 +577,21 @@ struct GeneralPane: View {
                           symbol: "square.and.arrow.down.fill", color: .indigo, isOn: $dropZone)
                 RowDivider()
                 SwitchRow(title: "Copy optimised files to clipboard", symbol: "doc.on.clipboard.fill", color: .orange, isOn: $autoCopy)
+            }
+
+            Card(title: "Share sizes",
+                 footer: "Drop a file on a size in the drop zone, or use “Fit under” on a result card. Squeeze picks the quality, resolution and video bitrate that fit.") {
+                ForEach(Array(TargetPreset.all.dropLast().enumerated()), id: \.element.id) { i, t in
+                    if i > 0 { RowDivider() }
+                    Row(title: t.title, symbol: t.symbol, color: .indigo) { ValueBadge(text: "\(t.mb.formatted()) MB") }
+                }
+                RowDivider()
+                Row(title: "Custom", subtitle: "Your own size, also in the drop zone", symbol: "slider.horizontal.3", color: .indigo) {
+                    HStack(spacing: Space.s) {
+                        ValueBadge(text: "\(customMB.formatted()) MB")
+                        Stepper("", value: $customMB, in: 0.5...2000, step: customMB < 5 ? 0.5 : 5).labelsHidden()
+                    }
+                }
             }
 
             Card(title: "Files") {
