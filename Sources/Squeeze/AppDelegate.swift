@@ -22,6 +22,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         drags.onDragStart = { DropZone.shared.show($0) }
         drags.onDragEnd = { DropZone.shared.hide() }
 
+        // Nothing can be copied or dragged while the display sleeps or the screen is locked,
+        // so the clipboard check and drag watcher stop entirely until it wakes.
+        let ws = NSWorkspace.shared.notificationCenter
+        for n in [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.clipboard.stop(); self?.drags.stop() }
+        }
+        for n in [NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.applyConfig(force: true) }
+        }
+
         setupStatusItem()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()

@@ -209,7 +209,12 @@ final class FolderWatcher {
 /// Global mouse monitor (no Accessibility permission needed). Only does work during an
 /// actual drag, and checks the drag pasteboard just a few times per drag.
 final class DragWatcher {
-    private var monitor: Any?
+    /// Mouse down/up are always watched (two events per click). The per-movement "dragged"
+    /// stream is only subscribed between a mouse-down and the moment we've decided whether
+    /// it's a file drag, so long drags in other apps (selecting text, moving windows)
+    /// don't wake Squeeze dozens of times a second.
+    private var clickMonitor: Any?
+    private var dragMonitor: Any?
     private var lastDragCount = NSPasteboard(name: .drag).changeCount
     private var checks = 0
     private var shown = false
@@ -217,34 +222,47 @@ final class DragWatcher {
     var onDragEnd: (() -> Void)?
 
     func start() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] e in
+        guard clickMonitor == nil else { return }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
             self?.handle(e)
         }
     }
 
     func stop() {
-        if let m = monitor { NSEvent.removeMonitor(m) }
-        monitor = nil
+        stopDragStream()
+        if let m = clickMonitor { NSEvent.removeMonitor(m) }
+        clickMonitor = nil
+    }
+
+    private func startDragStream() {
+        guard dragMonitor == nil else { return }
+        dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] e in self?.handle(e) }
+    }
+
+    private func stopDragStream() {
+        if let m = dragMonitor { NSEvent.removeMonitor(m) }
+        dragMonitor = nil
     }
 
     private func handle(_ e: NSEvent) {
         switch e.type {
         case .leftMouseDown:
             checks = 0
+            startDragStream()
         case .leftMouseDragged:
-            guard !shown, checks < 40 else { return }
+            guard !shown, checks < 40 else { stopDragStream(); return }
             checks += 1
             let pb = NSPasteboard(name: .drag)
             guard pb.changeCount != lastDragCount else { return }
             lastDragCount = pb.changeCount
-            checks = 40
+            stopDragStream()   // decided: no more movement events needed for this drag
             let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
             if urls.contains(where: { MediaKind.of($0) != nil || $0.isDirectoryOnDisk }) {
                 shown = true
                 onDragStart?(urls)
             }
         case .leftMouseUp:
+            stopDragStream()
             if shown {
                 shown = false
                 // let the drop land before hiding
