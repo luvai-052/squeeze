@@ -26,8 +26,8 @@ final class FloatingPanel: NSPanel {
 /// a single one-shot timer fires at the next card's expiry.
 final class HUD: ObservableObject {
     static let shared = HUD()
-    static let width: CGFloat = 380
-    static let cardHeight: CGFloat = 92
+    static let width: CGFloat = 232
+    static let cardHeight: CGFloat = 170
 
     @Published var items: [Item] = []
     @Published var thumbs: [UUID: NSImage] = [:]
@@ -53,7 +53,7 @@ final class HUD: ObservableObject {
             // Unchanged results from background watchers aren't worth a card
             if item.source == .watcher && item.status == .unchanged { return }
             items.insert(item, at: 0)
-            if items.count > 5 { items.removeLast() }
+            if items.count > 3 { items.removeLast() }
             isNew = true
             thumbnail(item)
         }
@@ -77,6 +77,8 @@ final class HUD: ObservableObject {
     func dismissAll() {
         items.removeAll(); expiry.removeAll(); thumbs.removeAll(); layout()
     }
+
+    func snapshot(to out: String) { snapshotPanel(panel, out) }
 
     private func scheduleSweep() {
         sweepTimer?.invalidate()
@@ -108,7 +110,7 @@ final class HUD: ObservableObject {
 
     private func thumbnail(_ item: Item) {
         let url = item.output
-        let req = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 64, height: 64), scale: 2, representationTypes: .thumbnail)
+        let req = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 216, height: 96), scale: 2, representationTypes: .thumbnail)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { rep, _ in
             guard let img = rep?.nsImage else { return }
             DispatchQueue.main.async { [weak self] in
@@ -141,42 +143,58 @@ struct ResultCard: View {
     private let hover = State(initialValue: false)
 
     var body: some View {
-        HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06))
+                Rectangle().fill(Color.primary.opacity(0.06))
                 if let thumb {
-                    Image(nsImage: thumb).resizable().aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    Image(nsImage: thumb).resizable().aspectRatio(contentMode: .fill)
                 } else {
-                    Image(systemName: icon).font(.system(size: 22)).foregroundStyle(.secondary)
+                    Image(systemName: icon).font(.system(size: 24)).foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 64, height: 64)
+            .frame(height: 82)
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topTrailing) { badge.padding(6) }
             .onDrag { NSItemProvider(contentsOf: item.output) ?? NSItemProvider() }
             .help("Drag the file anywhere")
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(item.output.lastPathComponent)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1).truncationMode(.middle)
                 statusLine
-                if item.status != .working { ActionBar(item: item) }
             }
             Spacer(minLength: 0)
+            if item.status != .working { ActionBar(item: item) }
         }
-        .padding(.horizontal, 12)
-        .frame(height: HUD.cardHeight)
+        .padding(10)
+        .frame(width: HUD.width - 16, height: HUD.cardHeight)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.08)))
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .topLeading) {
             if hover.wrappedValue {
                 Button { HUD.shared.dismiss(item.id) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.55))
                 }
-                .buttonStyle(.plain).padding(6)
+                .buttonStyle(.plain).padding(4).help("Dismiss")
             }
         }
         .onHover { hover.wrappedValue = $0 }
+    }
+
+    /// Savings on the preview, so the text below stays one short line
+    @ViewBuilder private var badge: some View {
+        if item.status == .done && item.newSize != item.oldSize {
+            let smaller = item.newSize < item.oldSize
+            let pct = Int((abs(item.savedFraction) * 100).rounded())
+            Text(smaller ? "−\(pct)%" : "+\(pct)%")
+                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(smaller ? Color.green : Color.orange, in: Capsule())
+        }
     }
 
     private var icon: String {
@@ -188,26 +206,21 @@ struct ResultCard: View {
         case .working:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text("Optimising \(formatBytes(item.oldSize))…").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Optimising \(formatBytes(item.oldSize))…").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
             }
         case .done:
             HStack(spacing: 4) {
                 Text(formatBytes(item.oldSize)).foregroundStyle(.secondary)
                 Image(systemName: "arrow.right").font(.system(size: 9)).foregroundStyle(.secondary)
                 Text(formatBytes(item.newSize)).fontWeight(.semibold)
-                if item.newSize < item.oldSize {
-                    Text("−\(Int((item.savedFraction * 100).rounded()))%").foregroundStyle(.green).fontWeight(.semibold)
-                } else if item.newSize > item.oldSize {
-                    Text("+\(Int((-item.savedFraction * 100).rounded()))%").foregroundStyle(.orange)
-                }
             }
             .font(.system(size: 11).monospacedDigit())
         case .unchanged:
-            Text("Already optimal · \(formatBytes(item.oldSize))").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text("Already optimal · \(formatBytes(item.oldSize))").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
         case .restored:
-            Text("Original restored · \(formatBytes(item.oldSize))").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text("Original restored · \(formatBytes(item.oldSize))").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
         case .failed(let msg):
-            Text(msg).font(.system(size: 11)).foregroundStyle(.red).lineLimit(2)
+            Text(msg).font(.system(size: 11)).foregroundStyle(.red).lineLimit(1).help(msg)
         }
     }
 }
@@ -216,7 +229,7 @@ struct ActionBar: View {
     let item: Item
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
             if item.backup != nil && item.status != .restored {
                 icon("arrow.uturn.backward", "Restore original") { Engine.shared.restore(item.id) }
             }
@@ -227,7 +240,7 @@ struct ActionBar: View {
                     }
                     if item.options.downscale != nil { Divider(); Button("Original size") { redo { $0.downscale = nil } } }
                 } label: { Image(systemName: "arrow.down.right.and.arrow.up.left") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Downscale")
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Downscale").frame(maxWidth: .infinity)
             }
             icon(item.options.aggressive ? "bolt.fill" : "bolt", item.options.aggressive ? "Normal optimisation" : "Aggressive optimisation") {
                 redo { $0.aggressive.toggle() }
@@ -269,9 +282,9 @@ struct ActionBar: View {
                 Button("Open") { NSWorkspace.shared.open(item.output) }
                 Button("Dismiss") { HUD.shared.dismiss(item.id) }
             } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(maxWidth: .infinity)
         }
-        .font(.system(size: 12))
+        .font(.system(size: 13))
         .foregroundStyle(.secondary)
     }
 
@@ -282,8 +295,15 @@ struct ActionBar: View {
     }
 
     private func icon(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: name) }.buttonStyle(.borderless).help(help)
+        Button(action: action) { Image(systemName: name) }.buttonStyle(.borderless).help(help).frame(maxWidth: .infinity)
     }
+}
+
+/// Debug only (squeeze://panels): renders a floating panel to a PNG
+func snapshotPanel(_ panel: NSPanel, _ out: String) {
+    guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
 }
 
 func quickLook(_ url: URL) {
@@ -298,44 +318,84 @@ func quickLook(_ url: URL) {
 // MARK: - Drop zone
 
 struct DropAction: Identifiable {
-    let id = UUID()
+    var id: String { title + (caption ?? "") }
     let title: String
+    var caption: String? = nil
     let symbol: String
     let options: Options
 }
 
+/// What's being dragged decides which tiles show. The common ones fit a 3×2 square;
+/// the rest sit behind "More", which flips open when a file is held over it.
+final class DropModel: ObservableObject {
+    @Published var primary: [DropAction] = []
+    @Published var more: [DropAction] = []
+    @Published var showingMore = false
+    @Published var heading = "Drop to optimise"
+
+    func configure(_ urls: [URL]) {
+        showingMore = false
+        let kinds = Set(urls.compactMap { MediaKind.of($0) })
+        let hasFolder = urls.contains { $0.isDirectoryOnDisk }
+        let exts = Set(urls.map { normExt($0.pathExtension) })
+        func a(_ t: String, _ sym: String, _ change: (inout Options) -> Void) -> DropAction {
+            var o = Options(); change(&o); return DropAction(title: t, symbol: sym, options: o)
+        }
+        let optimise = a("Optimise", "wand.and.stars") { _ in }
+        let aggressive = a("Aggressive", "bolt.fill") { $0.aggressive = true }
+        let half = a("Downscale", "arrow.down.right.and.arrow.up.left") { $0.downscale = 0.5 }
+        let half2 = DropAction(title: half.title, caption: "50%", symbol: half.symbol, options: half.options)
+        let fits = TargetPreset.all.map { t -> DropAction in
+            var o = Options(); o.targetBytes = t.bytes
+            return DropAction(title: t.title, caption: "\(t.mb.formatted()) MB", symbol: t.symbol, options: o)
+        }
+        let discord = fits[0], others = Array(fits.dropFirst())
+
+        let count = urls.count
+        func noun(_ one: String) -> String { count == 1 ? "1 \(one)" : "\(count) \(one)s" }
+        if !hasFolder && kinds == [.image] {
+            heading = "Drop \(noun("image"))"
+            let toJPEG = a("To JPEG", "photo") { $0.convert = "jpg" }
+            let toHEIC = a("To HEIC", "photo.stack") { $0.convert = "heic" }
+            let allJPEG = exts.isSubset(of: ["jpg"])
+            primary = [optimise, aggressive, half2, allJPEG ? toHEIC : toJPEG, discord]
+            more = (allJPEG ? [] : [toHEIC]) + others
+        } else if !hasFolder && kinds == [.video] {
+            heading = "Drop \(noun("video"))"
+            let mute = a("Mute", "speaker.slash.fill") { $0.removeAudio = true }
+            let toMP4 = a("To MP4", "film") { $0.convert = "mp4" }
+            let toGIF = a("To GIF", "sparkles.tv") { $0.convert = "gif" }
+            primary = [optimise, aggressive, half2, mute, discord]
+            more = (exts.isSubset(of: ["mp4"]) ? [] : [toMP4]) + [toGIF] + others
+        } else if !hasFolder && kinds == [.pdf] {
+            heading = "Drop \(noun("PDF"))"
+            primary = [optimise, aggressive, discord] + others.prefix(2)
+            more = Array(others.dropFirst(2))
+        } else {
+            heading = hasFolder ? (count == 1 ? "Drop folder" : "Drop \(count) items") : "Drop \(noun("file"))"
+            primary = [optimise, aggressive, half2, discord, fits[2]]
+            more = [fits[1], fits[3]]
+        }
+        // Not worth a "More" tile for a single extra action
+        if more.count == 1 { primary.append(more.removeFirst()) }
+    }
+}
+
 final class DropZone {
     static let shared = DropZone()
-    /// Share-size targets: "make this fit in a Discord / WhatsApp / email message"
-    static var targetActions: [DropAction] {
-        TargetPreset.all.map { t in
-            var o = Options(); o.targetBytes = t.bytes
-            return DropAction(title: "\(t.title) \(t.mb.formatted()) MB", symbol: t.symbol, options: o)
-        }
-    }
-    static let actions: [DropAction] = [
-        .init(title: "Optimise", symbol: "wand.and.stars", options: Options()),
-        .init(title: "Aggressive", symbol: "bolt.fill", options: Options(aggressive: true)),
-        .init(title: "Downscale 50%", symbol: "arrow.down.right.and.arrow.up.left", options: Options(downscale: 0.5)),
-        .init(title: "Remove audio", symbol: "speaker.slash", options: Options(removeAudio: true)),
-        .init(title: "To JPEG", symbol: "photo", options: Options(convert: "jpg")),
-        .init(title: "To HEIC", symbol: "photo.stack", options: Options(convert: "heic")),
-        .init(title: "To MP4", symbol: "film", options: Options(convert: "mp4")),
-        .init(title: "To GIF", symbol: "sparkles.tv", options: Options(convert: "gif")),
-    ]
+    let model = DropModel()
+    static let size = NSSize(width: 268, height: 194)
 
     private lazy var panel: FloatingPanel = {
         let p = FloatingPanel(size: DropZone.size)
         p.level = .popUpMenu
-        p.contentView = NSHostingView(rootView: DropZoneView())
+        p.contentView = NSHostingView(rootView: DropZoneView(model: model))
         return p
     }()
 
-    static let size = NSSize(width: 372, height: 300)
-
-    func show() {
+    func show(_ urls: [URL]) {
         guard Prefs.d.bool(forKey: K.dropZone), let screen = NSScreen.main else { return }
-        panel.contentView = NSHostingView(rootView: DropZoneView())   // picks up a changed custom size
+        model.configure(urls)
         let vf = screen.visibleFrame
         let size = DropZone.size
         panel.setFrame(NSRect(x: vf.maxX - size.width - 8, y: vf.minY + 8, width: size.width, height: size.height), display: true)
@@ -343,6 +403,8 @@ final class DropZone {
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.15; panel.animator().alphaValue = 1 }
     }
+
+    func snapshot(to out: String) { snapshotPanel(panel, out) }
 
     func hide() {
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; panel.animator().alphaValue = 0 }) { [weak self] in
@@ -352,23 +414,76 @@ final class DropZone {
 }
 
 struct DropZoneView: View {
-    let columns = Array(repeating: GridItem(.fixed(82), spacing: 8), count: 4)
+    @ObservedObject var model: DropModel
+    static let tile = CGSize(width: 76, height: 68)
+    let columns = Array(repeating: GridItem(.fixed(DropZoneView.tile.width), spacing: 6), count: 3)
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Drop files or folders").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(DropZone.actions) { DropTile(action: $0) }
+            Text(model.showingMore ? "More actions" : model.heading)
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.leading, 2)
+            LazyVGrid(columns: columns, spacing: 6) {
+                if model.showingMore {
+                    FlipTile(title: "Back", symbol: "chevron.left") { model.showingMore = false }
+                    ForEach(model.more) { DropTile(action: $0) }
+                } else {
+                    ForEach(model.primary) { DropTile(action: $0) }
+                    if !model.more.isEmpty {
+                        FlipTile(title: "More", symbol: "ellipsis") { model.showingMore = true }
+                    }
+                }
             }
-            Text("Fit under a size").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .padding(.top, 4)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(DropZone.targetActions) { DropTile(action: $0) }
-            }
+            .animation(.easeOut(duration: 0.15), value: model.showingMore)
+            Spacer(minLength: 0)
         }
         .padding(10)
+        .frame(width: DropZone.size.width - 8, height: DropZone.size.height - 8, alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.1)))
         .padding(4)
+    }
+}
+
+private struct TileFace: View {
+    let title: String
+    var caption: String? = nil
+    let symbol: String
+    let lit: Bool
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.system(size: 17)).frame(height: 22)
+            Text(title).font(.system(size: 10.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            // always reserve the caption line so icons line up across a row
+            Text(caption ?? " ").font(.system(size: 9.5).monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .frame(width: DropZoneView.tile.width, height: DropZoneView.tile.height)
+        .background(RoundedRectangle(cornerRadius: 10).fill(lit ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(lit ? Color.accentColor : .clear, lineWidth: 1.5))
+    }
+}
+
+/// "More" / "Back": hold a file over it for a moment and the grid flips (spring-loaded,
+/// like Finder folders). Clicking works too when nothing is being dragged.
+struct FlipTile: View {
+    let title: String
+    let symbol: String
+    let flip: () -> Void
+    private let targeted = State(initialValue: false)
+    private let pending = State<DispatchWorkItem?>(initialValue: nil)
+
+    var body: some View {
+        TileFace(title: title, symbol: symbol, lit: targeted.wrappedValue)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: flip)
+            .onDrop(of: [.fileURL], isTargeted: Binding(get: { targeted.wrappedValue }, set: { on in
+                targeted.wrappedValue = on
+                pending.wrappedValue?.cancel()
+                guard on else { return }
+                let w = DispatchWorkItem { flip() }
+                pending.wrappedValue = w
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: w)
+            })) { _ in false }
     }
 }
 
@@ -377,13 +492,7 @@ struct DropTile: View {
     private let targeted = State(initialValue: false)
 
     var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: action.symbol).font(.system(size: 18))
-            Text(action.title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .frame(width: 82, height: 64)
-        .background(RoundedRectangle(cornerRadius: 10).fill(targeted.wrappedValue ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(targeted.wrappedValue ? Color.accentColor : .clear, lineWidth: 1.5))
+        TileFace(title: action.title, caption: action.caption, symbol: action.symbol, lit: targeted.wrappedValue)
         .onDrop(of: [.fileURL], isTargeted: targeted.projectedValue) { providers in
             // Collect every dropped URL first, so a multi-file drop becomes one batch
             let group = DispatchGroup()

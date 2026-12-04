@@ -213,7 +213,7 @@ final class DragWatcher {
     private var lastDragCount = NSPasteboard(name: .drag).changeCount
     private var checks = 0
     private var shown = false
-    var onDragStart: (() -> Void)?
+    var onDragStart: (([URL]) -> Void)?
     var onDragEnd: (() -> Void)?
 
     func start() {
@@ -242,7 +242,7 @@ final class DragWatcher {
             let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
             if urls.contains(where: { MediaKind.of($0) != nil || $0.isDirectoryOnDisk }) {
                 shown = true
-                onDragStart?()
+                onDragStart?(urls)
             }
         case .leftMouseUp:
             if shown {

@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Engine.shared.onUpdate = { [weak self] item in self?.handleUpdate(item) }
         folders.onFile = { [weak self] url, app in self?.handleArrival(url, app: app) }
-        drags.onDragStart = { DropZone.shared.show() }
+        drags.onDragStart = { DropZone.shared.show($0) }
         drags.onDragEnd = { DropZone.shared.hide() }
 
         setupStatusItem()
@@ -333,6 +333,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
                     view.cacheDisplay(in: view.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                }
+            }
+        case "panels":   // debug: squeeze://panels?out=/dir&path=a&path=b renders the drop zone for those files
+            let paths = q.filter { $0.name == "path" }.compactMap(\.value).map { URL(fileURLWithPath: $0) }
+            guard let dir = v("out") else { break }
+            DropZone.shared.show(paths)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                DropZone.shared.snapshot(to: dir + "/drop.png")
+                DropZone.shared.model.showingMore = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    DropZone.shared.snapshot(to: dir + "/drop-more.png"); DropZone.shared.hide()
+                    HUD.shared.snapshot(to: dir + "/hud.png")
                 }
             }
         case "pause": Prefs.paused = true; applyConfig(force: true)
