@@ -47,7 +47,8 @@ enum VideoOptimiser {
         }
         let inf = info(input)
         let base = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-threads", "2",
-                    "-hwaccel", "videotoolbox", "-i", input.path]
+                    "-progress", "pipe:1", "-nostats", "-hwaccel", "videotoolbox", "-i", input.path]
+        let progress = ProgressParse.ffmpeg(total: inf.duration / (o.speed ?? 1))
 
         if o.convert == "gif" {
             let out = work.appendingPathComponent("out.gif")
@@ -58,7 +59,7 @@ enum VideoOptimiser {
             let maxW = Int(Double(o.aggressive ? 480 : 720) * (o.downscale ?? 1))
             vf.append("scale=w=min(\(maxW)\\,iw):h=-2:flags=lanczos")
             vf.append("split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle")
-            let r = try Tools.run(ff, base + ["-vf", vf.joined(separator: ","), "-an", "-loop", "0", out.path])
+            let r = try Tools.run(ff, base + ["-vf", vf.joined(separator: ","), "-an", "-loop", "0", out.path], progress: progress)
             guard r.status == 0 else { throw OptError("ffmpeg: \(r.stderr)") }
             return out
         }
@@ -106,7 +107,7 @@ enum VideoOptimiser {
         }
         args += ["-map_metadata", Prefs.stripMetadata ? "-1" : "0", "-movflags", "+faststart", out.path]
 
-        let r = try Tools.run(ff, args)
+        let r = try Tools.run(ff, args, progress: progress)
         guard r.status == 0 else { throw OptError("ffmpeg: \(r.stderr)") }
         return out
     }
@@ -122,7 +123,8 @@ enum VideoOptimiser {
         s.shouldOptimizeForNetworkUse = true
         let sem = DispatchSemaphore(value: 0)
         s.exportAsynchronously { sem.signal() }
-        sem.wait()
+        let reporter = JobProgress.current
+        while sem.wait(timeout: .now() + 0.5) == .timedOut { reporter?.report(Double(s.progress)) }
         guard s.status == .completed else { throw OptError(s.error?.localizedDescription ?? "Export failed") }
         return out
     }
@@ -141,7 +143,7 @@ enum PDFOptimiser {
             // The presets alone leave already-JPEG images untouched (Ghostscript 10 passes them
             // through, often making files *bigger*), so downsampling and re-encoding are explicit.
             let dpi = o.pdfDPI ?? (level == "printer" ? 300 : level == "screen" ? 72 : 150)
-            var args = ["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite",
+            var args = ["-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite",
                         "-dCompatibilityLevel=1.6", "-dPDFSETTINGS=/\(level)",
                         "-dDetectDuplicateImages=true", "-dCompressFonts=true", "-dSubsetFonts=true",
                         "-dPassThroughJPEGImages=false"]
@@ -150,7 +152,7 @@ enum PDFOptimiser {
                          "-d\(kind)ImageDownsampleThreshold=1.0", "-d\(kind)ImageDownsampleType=/Bicubic",
                          "-dAutoFilter\(kind)Images=false", "-d\(kind)ImageFilter=/DCTEncode"]
             }
-            let r = try Tools.run(gs, args + ["-sOutputFile=\(out.path)", src.path])
+            let r = try Tools.run(gs, args + ["-sOutputFile=\(out.path)", src.path], progress: ProgressParse.ghostscript())
             guard r.status == 0 else { throw OptError("Ghostscript: \(r.stderr)") }
         } else {
             guard let doc = PDFDocument(url: src) else { throw OptError("Can't read PDF") }

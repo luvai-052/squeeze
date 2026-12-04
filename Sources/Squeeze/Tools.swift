@@ -40,8 +40,10 @@ enum Tools {
     /// In low-impact mode the tool is wrapped in `taskpolicy -b`, which gives it
     /// Darwin background priority: efficiency cores only on Apple Silicon,
     /// throttled disk I/O, and it yields to anything you are actively doing.
+    /// `progress` turns a line of the tool's stdout into a 0…1 fraction for the running job.
     @discardableResult
-    static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 3 * 3600) throws -> Result {
+    static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 3 * 3600,
+                    progress: ((Substring) -> Double?)? = nil) throws -> Result {
         let fm = FileManager.default
         let p = Process()
         if Prefs.lowImpact, fm.isExecutableFile(atPath: "/usr/sbin/taskpolicy") {
@@ -56,8 +58,28 @@ enum Tools {
         defer { try? fm.removeItem(at: errURL) }
         let errHandle = try FileHandle(forWritingTo: errURL)
         p.standardError = errHandle
-        p.standardOutput = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
+        var pipe: Pipe?
+        if let progress, let reporter = JobProgress.current {
+            // The tool writes a few short lines a second; we read them as they arrive
+            let pp = Pipe(); pipe = pp
+            var pending = Data()
+            pp.fileHandleForReading.readabilityHandler = { h in
+                let chunk = h.availableData
+                guard !chunk.isEmpty else { return }
+                pending.append(chunk)
+                guard let nl = pending.lastIndex(of: 10) else { return }
+                let text = String(decoding: pending[..<nl], as: UTF8.self)
+                pending.removeSubrange(...nl)
+                var latest: Double?
+                for line in text.split(separator: "\n") { if let f = progress(line) { latest = f } }
+                if let latest { reporter.report(latest) }
+            }
+            p.standardOutput = pp
+        } else {
+            p.standardOutput = FileHandle.nullDevice
+        }
+        defer { pipe?.fileHandleForReading.readabilityHandler = nil }
 
         let sem = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in sem.signal() }

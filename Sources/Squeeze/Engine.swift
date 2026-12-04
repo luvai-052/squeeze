@@ -129,6 +129,11 @@ struct Item: Identifiable {
     var source: Source
     var options: Options
     var status: Status = .working
+    /// nil while waiting in the queue; set when the job actually starts
+    var started: Date? = nil
+    /// 0…1 when the encoder reports it (videos, PDFs); nil = unknown
+    var progress: Double? = nil
+    var progressAt: Date? = nil
     var post: PostActions? = nil
     var batch: UUID? = nil
 
@@ -188,6 +193,7 @@ final class Engine {
                         options: options.sanitised(for: kind, ext: url.pathExtension))
         item.post = post
         item.batch = batch
+        item.oldSize = fileSize(url)
         submit(item, input: url, previousOutput: nil)
         return item.id
     }
@@ -198,6 +204,9 @@ final class Engine {
         let input = item.backup.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? item.output
         item.options = options.sanitised(for: item.kind, ext: item.original.pathExtension)
         item.status = .working
+        item.started = nil
+        item.progress = nil
+        item.progressAt = nil
         submit(item, input: input, previousOutput: item.output)
     }
 
@@ -246,11 +255,23 @@ final class Engine {
                 it.status = .unchanged
                 it.newSize = it.oldSize
             } else {
-                self.execute(&it, input: input, previousOutput: previousOutput, makeBackup: Prefs.backups)
+                let id = it.id
+                DispatchQueue.main.async { self.live(id) { $0.started = Date() } }
+                JobProgress.run({ f in DispatchQueue.main.async { self.live(id) { $0.progress = f; $0.progressAt = Date() } } }) {
+                    self.execute(&it, input: input, previousOutput: previousOutput, makeBackup: Prefs.backups)
+                }
                 if previousOutput == nil { self.applyPost(&it) }
             }
             DispatchQueue.main.async { self.publish(it) }
         }
+    }
+
+    /// Progress/start updates for a job that's still running (ignored once it has finished).
+    private func live(_ id: UUID, _ change: (inout Item) -> Void) {
+        guard var cur = items[id], cur.status == .working else { return }
+        change(&cur)
+        items[id] = cur
+        onUpdate?(cur)
     }
 
     private func execute(_ it: inout Item, input: URL, previousOutput: URL?, makeBackup: Bool) {

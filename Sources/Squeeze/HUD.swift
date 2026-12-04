@@ -182,11 +182,11 @@ struct ResultCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
 
-            ActionBar(item: item)
-                .frame(height: 20)
-                .padding(.top, 8)
-                .opacity(item.status == .working ? 0 : 1)
-                .disabled(item.status == .working)
+            Group {
+                if item.status == .working { ProgressBar(item: item) } else { ActionBar(item: item) }
+            }
+            .frame(height: 20)
+            .padding(.top, 8)
         }
         .padding(ResultCard.pad)
         .frame(width: HUD.width - 16, height: HUD.cardHeight)
@@ -194,6 +194,22 @@ struct ResultCard: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.08)))
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .onHover { hover.wrappedValue = $0 }
+    }
+
+    /// "42% · about 2 min left", or a plainer line until there's enough to estimate from
+    private func workingText(_ now: Date) -> String {
+        let size = formatBytes(item.oldSize)
+        guard let started = item.started else {
+            return item.kind == .image ? "Waiting · \(size)" : "Waiting for the current job · \(size)"
+        }
+        guard let p = item.progress, p > 0 else { return "Optimising \(size)…" }
+        let pct = "\(Int((p * 100).rounded(.down)))%"
+        let at = item.progressAt ?? now
+        let measured = at.timeIntervalSince(started)
+        guard p >= 0.03, measured >= 2 else { return "\(pct) · estimating…" }
+        // total time estimated from the rate so far, counted down against the clock
+        let left = measured / p - now.timeIntervalSince(started)
+        return "\(pct) · " + (left > 3 ? timeLeft(left) : "almost done")
     }
 
     /// Savings on the preview, so the text below stays one short line
@@ -216,9 +232,10 @@ struct ResultCard: View {
     @ViewBuilder private var statusLine: some View {
         switch item.status {
         case .working:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Optimising \(formatBytes(item.oldSize))…").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
+            // Ticks once a second only while a job with an estimate is running, so the
+            // countdown keeps moving between the encoder's (sometimes coarse) updates
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                Text(workingText(ctx.date)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
             }
         case .done:
             HStack(spacing: 4) {
@@ -234,6 +251,53 @@ struct ResultCard: View {
         case .failed(let msg):
             Text(msg).font(.system(size: 11)).foregroundStyle(.red).lineLimit(1).help(msg)
         }
+    }
+}
+
+func timeLeft(_ s: Double) -> String {
+    switch s {
+    case ..<10: return "a few seconds left"
+    case ..<60: return "\(Int((s / 5).rounded()) * 5) s left"
+    case ..<90: return "about a minute left"
+    case ..<3600: return "about \(Int((s / 60).rounded())) min left"
+    default: return "about \(String(format: "%.1f", s / 3600)) h left"
+    }
+}
+
+/// Slim capsule bar. With a real fraction it fills smoothly between the (≤2 per second)
+/// updates; without one (images, which take a second or two) a short segment glides
+/// along the track. Queued jobs show an empty track.
+struct ProgressBar: View {
+    let item: Item
+    private let phase = State(initialValue: false)
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.1))
+                if item.started != nil {
+                    if let p = item.progress {
+                        Capsule().fill(fill)
+                            .frame(width: max(6, w * p))
+                            .animation(.linear(duration: 0.6), value: p)
+                    } else {
+                        Capsule().fill(fill)
+                            .frame(width: w * 0.3)
+                            .offset(x: phase.wrappedValue ? w * 0.7 : 0)
+                            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: phase.wrappedValue)
+                            .onAppear { phase.wrappedValue = true }
+                    }
+                }
+            }
+            .frame(height: 5)
+            .frame(maxHeight: .infinity)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var fill: LinearGradient {
+        LinearGradient(colors: [brand.opacity(0.75), brand], startPoint: .leading, endPoint: .trailing)
     }
 }
 
