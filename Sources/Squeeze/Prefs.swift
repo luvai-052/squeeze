@@ -4,6 +4,7 @@ import IOKit.ps
 /// UserDefaults keys. SwiftUI settings views bind to these with @AppStorage.
 enum K {
     static let paused = "paused"
+    static let pausedUntil = "pausedUntil"
     static let lowImpact = "lowImpact"
     static let pauseOnBattery = "pauseOnBattery"
     static let pauseOnLowPower = "pauseOnLowPower"
@@ -114,6 +115,28 @@ enum Prefs {
     }
 
     static var paused: Bool { get { d.bool(forKey: K.paused) } set { d.set(newValue, forKey: K.paused) } }
+    /// When a timed pause ends; nil = paused until resumed by hand (or not paused).
+    static var pausedUntil: Date? {
+        get { let t = d.double(forKey: K.pausedUntil); return t > 0 ? Date(timeIntervalSince1970: t) : nil }
+        set { d.set(newValue?.timeIntervalSince1970 ?? 0, forKey: K.pausedUntil) }
+    }
+
+    /// Pause automatic optimisation, for a number of hours or (nil) until resumed.
+    static func pause(hours: Double?) {
+        pausedUntil = hours.map { Date().addingTimeInterval($0 * 3600) }
+        paused = true
+    }
+
+    /// "until 18:30", "until tomorrow 09:15", or nil for an open-ended pause
+    static var pauseEndText: String? {
+        guard paused, let u = pausedUntil else { return nil }
+        let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = .none
+        let cal = Calendar.current
+        if cal.isDateInToday(u) { return "until \(f.string(from: u))" }
+        if cal.isDateInTomorrow(u) { return "until tomorrow \(f.string(from: u))" }
+        f.dateStyle = .medium
+        return "until \(f.string(from: u))"
+    }
     static var lowImpact: Bool { d.bool(forKey: K.lowImpact) }
     static var imageConcurrency: Int { max(1, min(4, d.integer(forKey: K.imageConcurrency))) }
     static var lossyPNG: Bool { d.bool(forKey: K.lossyPNG) }

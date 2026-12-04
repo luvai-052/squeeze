@@ -459,7 +459,7 @@ struct OverviewPane: View {
     }
 
     private var statusLine: String {
-        if paused { return "New files and clipboard images are left alone" }
+        if paused { return "New files and clipboard images are left alone" + (Prefs.pauseEndText.map { " " + $0 } ?? "") }
         let pi = ProcessInfo.processInfo
         if pi.thermalState == .serious || pi.thermalState == .critical { return "Waiting for your Mac to cool down" }
         if Prefs.d.bool(forKey: K.pauseOnLowPower) && pi.isLowPowerModeEnabled {

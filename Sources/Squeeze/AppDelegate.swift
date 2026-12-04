@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let drags = DragWatcher()
     private var settingsWindow: NSWindow?
     private var configSignature = ""
+    /// One-shot timer that ends a timed pause (nothing runs while there's no timed pause)
+    private var resumeTimer: Timer?
     /// "realpath|kind" pairs from Settings → Automatic (rules and screenshots add their own folders)
     private var plainWatch: Set<String> = []
     private var prefsDebounce: DispatchWorkItem?
@@ -74,7 +76,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Config
 
+    /// Ends a timed pause that's due, and schedules the end of one that isn't yet. Also runs
+    /// on wake, since a timer doesn't count time while the Mac sleeps.
+    private func checkPauseTimer() {
+        resumeTimer?.invalidate(); resumeTimer = nil
+        guard Prefs.paused else {
+            if Prefs.pausedUntil != nil { Prefs.pausedUntil = nil }   // resumed by hand
+            return
+        }
+        guard let until = Prefs.pausedUntil else { return }
+        if until <= Date() {
+            Prefs.pausedUntil = nil
+            Prefs.paused = false
+            return
+        }
+        let t = Timer(fire: until, interval: 0, repeats: false) { [weak self] _ in self?.applyConfig(force: true) }
+        t.tolerance = 30
+        RunLoop.main.add(t, forMode: .common)
+        resumeTimer = t
+    }
+
     private func applyConfig(force: Bool) {
+        checkPauseTimer()
         let d = Prefs.d
         var watch: [(folder: String, kind: MediaKind)] = []
         if d.bool(forKey: K.watchImages) { watch += Prefs.folders(K.imageFolders).map { ($0, .image) } }
@@ -136,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func togglePause() {
-        Prefs.paused.toggle()
+        if Prefs.paused { Prefs.paused = false } else { Prefs.pause(hours: nil) }
         applyConfig(force: true)
     }
 
@@ -167,9 +190,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(header)
         menu.addItem(.separator())
 
-        let pause = NSMenuItem(title: Prefs.paused ? "Resume automatic optimisation" : "Pause automatic optimisation",
-                               action: #selector(menuTogglePause), keyEquivalent: "")
-        menu.addItem(pause)
+        if Prefs.paused {
+            let info = NSMenuItem(title: "Paused " + (Prefs.pauseEndText ?? "until you resume"), action: nil, keyEquivalent: "")
+            info.isEnabled = false
+            menu.addItem(info)
+            add(menu, "Resume automatic optimisation", #selector(menuTogglePause))
+        } else {
+            let sub = NSMenu()
+            for (title, hours) in [("For 1 hour", 1.0), ("For 8 hours", 8.0), ("For 24 hours", 24.0)] {
+                let mi = NSMenuItem(title: title, action: #selector(menuPauseFor(_:)), keyEquivalent: "")
+                mi.representedObject = hours
+                mi.target = self
+                sub.addItem(mi)
+            }
+            sub.addItem(.separator())
+            let open = NSMenuItem(title: "Until I resume", action: #selector(menuTogglePause), keyEquivalent: "")
+            open.target = self
+            sub.addItem(open)
+            let pause = NSMenuItem(title: "Pause automatic optimisation", action: nil, keyEquivalent: "")
+            pause.submenu = sub
+            menu.addItem(pause)
+        }
         if !Prefs.paused && Power.shouldDeferAutomatic() {
             let imagesToo = Power.shouldDeferAutomatic(.image)
             let i = NSMenuItem(title: imagesToo ? "Waiting – battery / thermal limits" : "Low Power Mode – videos & PDFs deferred",
@@ -231,6 +272,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuTogglePause() { togglePause() }
+    @objc private func menuPauseFor(_ sender: NSMenuItem) {
+        guard let h = sender.representedObject as? Double else { return }
+        Prefs.pause(hours: h)
+        applyConfig(force: true)
+    }
     @objc private func menuClipboard() { clipboard.optimiseNow(Options()) }
     @objc private func menuClipboardAggressive() { clipboard.optimiseNow(Options(aggressive: true)) }
     @objc private func menuClipboardDownscale() { clipboard.optimiseNow(Options(downscale: 0.5)) }
@@ -361,7 +407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for it in Engine.shared.recent where it.status == .working { Engine.shared.cancel(it.id) }
         case "hud":      // debug: squeeze://hud?out=/x.png renders the result cards
             if let out = v("out") { HUD.shared.snapshot(to: out) }
-        case "pause": Prefs.paused = true; applyConfig(force: true)
+        case "pause":    // squeeze://pause, or squeeze://pause?hours=8
+            Prefs.pause(hours: v("hours").flatMap(Double.init).flatMap { $0 > 0 ? $0 : nil }); applyConfig(force: true)
         case "resume": Prefs.paused = false; applyConfig(force: true)
         default: break
         }
