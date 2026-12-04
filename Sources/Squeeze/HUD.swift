@@ -27,7 +27,7 @@ final class FloatingPanel: NSPanel {
 final class HUD: ObservableObject {
     static let shared = HUD()
     static let width: CGFloat = 232
-    static let cardHeight: CGFloat = 170
+    static let cardHeight: CGFloat = 172
 
     @Published var items: [Item] = []
     @Published var thumbs: [UUID: NSImage] = [:]
@@ -142,45 +142,57 @@ struct ResultCard: View {
     let thumb: NSImage?
     private let hover = State(initialValue: false)
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                Rectangle().fill(Color.primary.opacity(0.06))
-                if let thumb {
-                    Image(nsImage: thumb).resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    Image(systemName: icon).font(.system(size: 24)).foregroundStyle(.secondary)
-                }
-            }
-            .frame(height: 82)
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(alignment: .topTrailing) { badge.padding(6) }
-            .onDrag { NSItemProvider(contentsOf: item.output) ?? NSItemProvider() }
-            .help("Drag the file anywhere")
+    static let pad: CGFloat = 10
+    static let thumbHeight: CGFloat = 84
 
-            VStack(alignment: .leading, spacing: 3) {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The image lives in an overlay of a fixed-size box, so a very wide or tall
+            // preview can never change the card's layout.
+            RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06))
+                .frame(width: HUD.width - 16 - ResultCard.pad * 2, height: ResultCard.thumbHeight)
+                .overlay {
+                    if let thumb {
+                        Image(nsImage: thumb).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: icon).font(.system(size: 24)).foregroundStyle(.secondary)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.06)))
+                .overlay(alignment: .topTrailing) { badge.padding(6) }
+                .overlay(alignment: .topLeading) {
+                    if hover.wrappedValue {
+                        Button { HUD.shared.dismiss(item.id) } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+                                .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.55))
+                        }
+                        .buttonStyle(.plain).padding(6).help("Dismiss")
+                    }
+                }
+                .onDrag { NSItemProvider(contentsOf: item.output) ?? NSItemProvider() }
+                .help("Drag the file anywhere")
+
+            VStack(alignment: .leading, spacing: 2) {
                 Text(item.output.lastPathComponent)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1).truncationMode(.middle)
                 statusLine
             }
-            Spacer(minLength: 0)
-            if item.status != .working { ActionBar(item: item) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+
+            ActionBar(item: item)
+                .frame(height: 20)
+                .padding(.top, 8)
+                .opacity(item.status == .working ? 0 : 1)
+                .disabled(item.status == .working)
         }
-        .padding(10)
+        .padding(ResultCard.pad)
         .frame(width: HUD.width - 16, height: HUD.cardHeight)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.08)))
-        .overlay(alignment: .topLeading) {
-            if hover.wrappedValue {
-                Button { HUD.shared.dismiss(item.id) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 16))
-                        .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.55))
-                }
-                .buttonStyle(.plain).padding(4).help("Dismiss")
-            }
-        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
         .onHover { hover.wrappedValue = $0 }
     }
 
