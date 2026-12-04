@@ -124,7 +124,11 @@ enum VideoOptimiser {
         let sem = DispatchSemaphore(value: 0)
         s.exportAsynchronously { sem.signal() }
         let reporter = JobProgress.current
-        while sem.wait(timeout: .now() + 0.5) == .timedOut { reporter?.report(Double(s.progress)) }
+        while sem.wait(timeout: .now() + 0.5) == .timedOut {
+            if reporter?.isCancelled == true { s.cancelExport() }
+            reporter?.report(Double(s.progress))
+        }
+        try JobProgress.check()
         guard s.status == .completed else { throw OptError(s.error?.localizedDescription ?? "Export failed") }
         return out
     }

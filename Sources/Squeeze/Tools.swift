@@ -44,6 +44,7 @@ enum Tools {
     @discardableResult
     static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 3 * 3600,
                     progress: ((Substring) -> Double?)? = nil) throws -> Result {
+        try JobProgress.check()
         let fm = FileManager.default
         let p = Process()
         if Prefs.lowImpact, fm.isExecutableFile(atPath: "/usr/sbin/taskpolicy") {
@@ -84,12 +85,16 @@ enum Tools {
         let sem = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in sem.signal() }
         try p.run()
+        let job = JobProgress.current
+        if let job, !job.attach(p) { p.terminate() }
+        defer { job?.detach() }
         if sem.wait(timeout: .now() + timeout) == .timedOut {
             p.terminate()
             try? errHandle.close()
             throw OptError("\((exe as NSString).lastPathComponent) timed out")
         }
         try? errHandle.close()
+        if job?.isCancelled == true { throw Cancelled() }
         let err = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
         return Result(status: p.terminationStatus, stderr: String(err.trimmingCharacters(in: .whitespacesAndNewlines).suffix(400)))
     }

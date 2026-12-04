@@ -128,7 +128,7 @@ All four run on the existing event-driven watchers, so idle cost is unchanged (r
 | **Clipboard** | Copied images (screenshots, "Copy Image") are optimised before you paste. |
 | **Folder watching** | New images, videos and PDFs in the folders you choose. Defaults are Desktop and Downloads, with per-type size limits. |
 | **Drop zone** | Drag any file or folder and a panel appears with Optimise, Aggressive, Downscale, Remove audio, To JPEG/HEIC/MP4/GIF and Fit under Discord/WhatsApp/Email. |
-| **Result cards** | Before → after size, drag the file out, Restore, Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
+| **Result cards** | Live progress with time left, and a cancel button that stops the job and keeps the original untouched. Then before → after size, drag the file out, Restore, Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
 | **Images** | PNG (smart palette or lossless), JPEG, HEIC, AVIF, GIF, TIFF and WebP. Convert, downscale, crop and strip metadata. |
 | **Videos** | HEVC or H.264 on the hardware encoder. Downscale, crop, cap FPS, speed up, remove audio, or convert to MP4/MOV/GIF. |
 | **PDFs** | Three levels: print 300 dpi, balanced 150 dpi, or smallest 72 dpi. Crop pages to an aspect ratio. |
@@ -136,7 +136,7 @@ All four run on the existing event-driven watchers, so idle cost is unchanged (r
 | **Shortcuts** | ⌃⇧C clipboard · ⌃⇧A aggressive · ⌃⇧D downscale · ⌃⇧R restore last · ⌃⇧P pause |
 | **Finder** | Right-click files or folders → Quick Actions → Optimise with Squeeze |
 | **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, or a whole folder: `squeeze optimise ~/Pictures` |
-| **Automation** | `squeeze://optimise?path=…&target=10MB`, `squeeze://clipboard`, `squeeze://pause` and `squeeze://resume`, usable from the Shortcuts app |
+| **Automation** | `squeeze://optimise?path=…&target=10MB`, `squeeze://clipboard`, `squeeze://cancel` (stop all jobs), `squeeze://pause` and `squeeze://resume`, usable from the Shortcuts app |
 
 Squeeze works out of the box with macOS's built-in encoders and ffmpeg. These optional tools make files smaller:
 

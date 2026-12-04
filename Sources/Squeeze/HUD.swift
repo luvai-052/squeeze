@@ -61,7 +61,7 @@ final class HUD: ObservableObject {
             expiry[item.id] = nil
         } else {
             let quick = item.status == .unchanged && item.source != .manual
-            expiry[item.id] = Date().addingTimeInterval(quick ? 2.5 : Prefs.hudSeconds)
+            expiry[item.id] = Date().addingTimeInterval(quick ? 2.5 : item.status == .cancelled ? 4 : Prefs.hudSeconds)
         }
         if isNew || items.count > 0 { layout() }
         scheduleSweep()
@@ -183,7 +183,18 @@ struct ResultCard: View {
             .padding(.top, 8)
 
             Group {
-                if item.status == .working { ProgressBar(item: item) } else { ActionBar(item: item) }
+                if item.status == .working {
+                    HStack(spacing: 8) {
+                        ProgressBar(item: item)
+                        Button { Engine.shared.cancel(item.id) } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 15))
+                                .symbolRenderingMode(.hierarchical).foregroundStyle(.secondary)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Cancel – keep the original file")
+                    }
+                } else { ActionBar(item: item) }
             }
             .frame(height: 20)
             .padding(.top, 8)
@@ -200,7 +211,7 @@ struct ResultCard: View {
     private func workingText(_ now: Date) -> String {
         let size = formatBytes(item.oldSize)
         guard let started = item.started else {
-            return item.kind == .image ? "Waiting · \(size)" : "Waiting for the current job · \(size)"
+            return "Queued · \(size)"
         }
         guard let p = item.progress, p > 0 else { return "Optimising \(size)…" }
         let pct = "\(Int((p * 100).rounded(.down)))%"
@@ -246,6 +257,9 @@ struct ResultCard: View {
             .font(.system(size: 11).monospacedDigit())
         case .unchanged:
             Text("Already optimal · \(formatBytes(item.oldSize))").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
+        case .cancelled:
+            Text(item.backup == nil ? "Cancelled · original kept" : "Cancelled · previous result kept")
+                .font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
         case .restored:
             Text("Original restored · \(formatBytes(item.oldSize))").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
         case .failed(let msg):

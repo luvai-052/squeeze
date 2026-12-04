@@ -114,7 +114,7 @@ struct PostActions: Hashable {
 }
 
 enum Status: Equatable {
-    case working, done, unchanged, restored
+    case working, done, unchanged, restored, cancelled
     case failed(String)
 }
 
@@ -157,6 +157,9 @@ final class Engine {
     private(set) var items: [UUID: Item] = [:]
     private var order: [UUID] = []
     var onUpdate: ((Item) -> Void)?
+    /// Queued and running jobs, so they can be cancelled. Touched from worker threads.
+    private var jobs: [UUID: JobProgress] = [:]
+    private let jobsLock = NSLock()
 
     private init() {
         let fm = FileManager.default
@@ -210,6 +213,22 @@ final class Engine {
         submit(item, input: input, previousOutput: item.output)
     }
 
+    /// Stops a queued or running job. The file stays exactly as it was before the job:
+    /// the original on a first run, the previous result when re-running.
+    func cancel(_ id: UUID) {
+        jobsLock.lock(); let job = jobs[id]; jobsLock.unlock()
+        guard let job, var it = items[id], it.status == .working else { return }
+        job.cancel()
+        it.status = .cancelled
+        it.newSize = it.oldSize
+        publish(it)   // the card updates at once; the worker confirms when the encoder has stopped
+    }
+
+    /// Stops whatever a cancelled batch is running right now (queued ones are skipped anyway).
+    func cancelRunning(batch: UUID) {
+        for it in items.values where it.batch == batch && it.status == .working && it.started != nil { cancel(it.id) }
+    }
+
     func restore(_ id: UUID) {
         guard var it = items[id], let backup = it.backup, FileManager.default.fileExists(atPath: backup.path) else { return }
         do {
@@ -249,15 +268,20 @@ final class Engine {
     private func submit(_ item: Item, input: URL, previousOutput: URL?) {
         publish(item)
         let q = item.kind == .image ? imageQueue : heavyQueue
+        let id = item.id
+        let job = JobProgress { f in DispatchQueue.main.async { self.live(id) { $0.progress = f; $0.progressAt = Date() } } }
+        jobsLock.lock(); jobs[id] = job; jobsLock.unlock()
         q.addOperation { [self] in
+            defer { jobsLock.lock(); if jobs[id] === job { jobs[id] = nil }; jobsLock.unlock() }
+            // cancelled while waiting: its card already says so
+            if job.isCancelled { return }
             var it = item
             if let b = it.batch, Batches.shared.isCancelled(b) {
                 it.status = .unchanged
                 it.newSize = it.oldSize
             } else {
-                let id = it.id
                 DispatchQueue.main.async { self.live(id) { $0.started = Date() } }
-                JobProgress.run({ f in DispatchQueue.main.async { self.live(id) { $0.progress = f; $0.progressAt = Date() } } }) {
+                JobProgress.run(job) {
                     self.execute(&it, input: input, previousOutput: previousOutput, makeBackup: Prefs.backups)
                 }
                 if previousOutput == nil { self.applyPost(&it) }
@@ -277,6 +301,11 @@ final class Engine {
     private func execute(_ it: inout Item, input: URL, previousOutput: URL?, makeBackup: Bool) {
         do {
             try process(&it, input: input, previousOutput: previousOutput, makeBackup: makeBackup)
+        } catch is Cancelled {
+            it.status = .cancelled
+            it.newSize = it.oldSize
+            // a backup made for this run is no longer needed: nothing was replaced
+            if previousOutput == nil, let b = it.backup { try? FileManager.default.removeItem(at: b); it.backup = nil }
         } catch is Unchanged {
             it.status = .unchanged
             if it.newSize == 0 { it.newSize = it.oldSize }
@@ -315,6 +344,8 @@ final class Engine {
                 produced = try SizeTarget.fit(it.kind, input, it.options, work, t)
             }
         }
+        // last point a cancel can take effect: after this the result replaces the file
+        try JobProgress.check()
         let newSize = fileSize(produced)
         guard newSize > 0 else { throw OptError("Encoder produced an empty file") }
         if !it.options.isTransform && newSize >= inSize - inSize / 100 {

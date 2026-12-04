@@ -357,6 +357,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     HUD.shared.snapshot(to: dir + "/hud.png")
                 }
             }
+        case "cancel":   // squeeze://cancel stops every queued and running job, leaving the files as they were
+            for it in Engine.shared.recent where it.status == .working { Engine.shared.cancel(it.id) }
+        case "hud":      // debug: squeeze://hud?out=/x.png renders the result cards
+            if let out = v("out") { HUD.shared.snapshot(to: out) }
         case "pause": Prefs.paused = true; applyConfig(force: true)
         case "resume": Prefs.paused = false; applyConfig(force: true)
         default: break

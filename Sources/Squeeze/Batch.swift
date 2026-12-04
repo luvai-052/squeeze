@@ -109,6 +109,7 @@ final class Batches {
         guard let b = active else { return }
         lock.lock(); cancelledIDs.insert(b.id); lock.unlock()
         b.cancelled = true
+        Engine.shared.cancelRunning(batch: b.id)
         finish(b)
     }
 

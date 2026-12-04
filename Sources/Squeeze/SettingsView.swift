@@ -473,6 +473,7 @@ struct OverviewPane: View {
         case .working: "Working…"
         case .unchanged: "Already optimal"
         case .restored: "Restored"
+        case .cancelled: "Cancelled"
         case .failed: "Failed"
         case .done: ""
         }
