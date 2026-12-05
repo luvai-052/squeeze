@@ -15,12 +15,7 @@ rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 cp $BIN $APP/Contents/MacOS/Squeeze
 
-if [[ ! -f build/AppIcon.icns ]]; then
-  swift scripts/make-icon.swift build/AppIcon.iconset >/dev/null
-  iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
-  rm -rf build/AppIcon.iconset
-fi
-cp build/AppIcon.icns $APP/Contents/Resources/AppIcon.icns
+iconutil -c icns Resources/AppIcon.iconset -o $APP/Contents/Resources/AppIcon.icns
 cp Resources/MenuBarIcon*.png $APP/Contents/Resources/
 
 cat > $APP/Contents/Info.plist <<'PLIST'
@@ -34,8 +29,8 @@ cat > $APP/Contents/Info.plist <<'PLIST'
   <key>CFBundleExecutable</key><string>Squeeze</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.3.2</string>
-  <key>CFBundleVersion</key><string>7</string>
+  <key>CFBundleShortVersionString</key><string>1.3.3</string>
+  <key>CFBundleVersion</key><string>8</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
