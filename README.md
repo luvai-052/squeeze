@@ -184,6 +184,10 @@ bench/bench.sh ~/Desktop/*.png          # CPU, time and size per file (works on 
 
 Pushing a `v*` tag builds the app on GitHub Actions and attaches `Squeeze.zip` to the release.
 
+## Made by
+
+Squeeze is built by [luvai.dev](https://luvai.dev). Find more apps there.
+
 ## License
 
 MIT. Squeeze is an independent project and isn't affiliated with Clop or its developer.

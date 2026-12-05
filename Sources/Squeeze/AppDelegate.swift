@@ -300,6 +300,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(menu, "Restore last original  ⌃⇧R", #selector(menuRestoreLast))
         }
         menu.addItem(.separator())
+        add(menu, "About Squeeze", #selector(menuAbout))
+        add(menu, "More apps at luvai.dev…", #selector(menuMakerSite))
         let s = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         s.target = self
         menu.addItem(s)
@@ -313,6 +315,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuTogglePause() { togglePause() }
+    @objc private func menuMakerSite() { NSWorkspace.shared.open(makerURL) }
+    @objc private func menuAbout() {
+        let credits = NSMutableAttributedString(string: "Built by ", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+        credits.append(NSAttributedString(string: "luvai.dev", attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .link: makerURL]))
+        credits.append(NSAttributedString(string: " – find more apps there.", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+        let para = NSMutableParagraphStyle(); para.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: credits.length))
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
     @objc private func menuPauseFor(_ sender: NSMenuItem) {
         guard let h = sender.representedObject as? Double else { return }
         Prefs.pause(hours: h)

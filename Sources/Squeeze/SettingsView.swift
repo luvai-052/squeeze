@@ -121,6 +121,7 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) { MakerCredit() }
             .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 240)
         } detail: {
             ScrollView {
@@ -165,6 +166,47 @@ struct SettingsView: View {
         case .shortcuts: ShortcutsPane()
         case .tools: ToolsPane()
         }
+    }
+}
+
+let makerURL = URL(string: "https://luvai.dev")!
+let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+
+/// Sidebar footer: a small "luvai.dev" dev tag, who built it, and where to find more apps.
+struct MakerCredit: View {
+    private let hover = State(initialValue: false)
+
+    var body: some View {
+        Link(destination: makerURL) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                    Text("luvai.dev").font(.system(size: 11, weight: .semibold, design: .monospaced))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Color.primary.opacity(0.08), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Squeeze \(appVersion) · built by luvai.dev").foregroundStyle(.secondary)
+                    HStack(spacing: 3) {
+                        Text("Find more apps")
+                        Image(systemName: "arrow.up.right").font(.system(size: 8, weight: .bold))
+                    }
+                    .foregroundStyle(hover.wrappedValue ? Color.accentColor : .secondary)
+                }
+                .font(.system(size: 11))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Space.l)
+            .padding(.vertical, Space.m)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.wrappedValue = $0 }
+        .help("Open luvai.dev")
+        .overlay(alignment: .top) { Divider().padding(.horizontal, Space.m) }
     }
 }
 
