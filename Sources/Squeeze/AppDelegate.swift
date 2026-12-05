@@ -173,11 +173,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
     }
 
+    private enum IconState { case idle, busy, paused }
+    private var iconState: IconState?
+    private lazy var menuBarIcons: [IconState: NSImage] = {
+        // The mark ships as 18 pt template PNGs (@1x/@2x/@3x), so macOS tints it for light,
+        // dark and tinted menu bars. Busy and paused are drawn on top of it once, here.
+        let base = NSImage(named: "MenuBarIcon")
+            ?? NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left.circle", accessibilityDescription: nil)!
+        let size = NSSize(width: 18, height: 18)
+        func make(_ overlay: ((NSRect) -> Void)?) -> NSImage {
+            let img = NSImage(size: size, flipped: false) { r in
+                base.draw(in: r)
+                overlay?(r)
+                return true
+            }
+            img.isTemplate = true
+            img.accessibilityDescription = "Squeeze"
+            return img
+        }
+        // a small badge in the bottom-right corner, cut out of the mark so it reads clearly
+        func badge(_ draw: @escaping (NSRect) -> Void) -> (NSRect) -> Void {
+            return { r in
+                let b = NSRect(x: r.maxX - 6, y: r.minY, width: 6, height: 6)
+                NSGraphicsContext.current?.compositingOperation = .clear
+                NSBezierPath(ovalIn: b.insetBy(dx: -0.9, dy: -0.9)).fill()
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
+                NSColor.black.setFill(); NSColor.black.setStroke()
+                draw(b)
+            }
+        }
+        return [
+            .idle: make(nil),
+            .busy: make(badge { b in NSBezierPath(ovalIn: b.insetBy(dx: 0.5, dy: 0.5)).fill() }),
+            .paused: make(badge { b in
+                NSBezierPath(rect: NSRect(x: b.minX + 0.8, y: b.minY + 0.5, width: 1.6, height: 5)).fill()
+                NSBezierPath(rect: NSRect(x: b.maxX - 2.4, y: b.minY + 0.5, width: 1.6, height: 5)).fill()
+            }),
+        ]
+    }()
+
     private func updateIcon() {
-        let name = Prefs.paused ? "pause.circle" : (Engine.shared.isBusy ? "arrow.triangle.2.circlepath.circle" : "arrow.down.right.and.arrow.up.left.circle")
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: "Squeeze")
-        img?.isTemplate = true
-        statusItem?.button?.image = img
+        let state: IconState = Prefs.paused ? .paused : (Engine.shared.isBusy ? .busy : .idle)
+        guard state != iconState, let button = statusItem?.button else { return }
+        iconState = state
+        button.image = menuBarIcons[state]
+        button.appearsDisabled = state == .paused
+        button.toolTip = state == .paused ? "Squeeze – paused" : "Squeeze"
     }
 
     /// Menu is built only when opened – nothing updates in the background.
