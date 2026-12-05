@@ -101,9 +101,22 @@ xychart-beta
 
 > Low-impact mode trades speed for quiet. On efficiency cores a large PDF takes longer to finish (about 39 s vs Clop's 19 s), but your Mac stays responsive and cool. To go faster, turn it off in **Settings → Battery & CPU**.
 
-## What's new in 1.1
+## What's new
 
-All four run on the existing event-driven watchers, so idle cost is unchanged (re-measured: 0.04 s of CPU over 2 minutes).
+### 1.3 – cancel and timed pause
+
+- **Cancel mid-compression.** Each result card has a ✕ next to its progress bar. It stops the encoder at once and leaves your original exactly as it was: Squeeze only ever writes into a temp folder, and the result replaces nothing until the very end. Queued files can be cancelled too, and *Stop* on a bulk job now also stops the file in progress.
+- **Pause for a while.** *Pause automatic optimisation* in the menu bar now offers 1 hour, 8 hours, 24 hours or until you resume. The menu shows when it ends, and it resumes on its own, even across sleep or a restart.
+- `squeeze://cancel` stops every job; `squeeze://pause?hours=8` pauses for a set time.
+
+### 1.2 – live progress
+
+- Result cards show a slim progress bar and an estimate that counts down, e.g. *40% · 15 s left*. Videos and PDFs report real progress from ffmpeg and Ghostscript. Images, which take a second or two, get a short gliding bar. Files waiting behind another video or PDF say *Queued*.
+- Progress updates are throttled to two a second and the countdown only ticks while a job is running, so idle cost is unchanged.
+
+### 1.1 – rules, screenshots, size targets, bulk folders
+
+All four run on the existing event-driven watchers, so idle cost is unchanged (re-measured: 0.04 s of CPU over 2 minutes). 1.1.1 also made the drop zone a compact square with only the actions that fit what you're dragging (no "To JPEG" for a video), and the result cards smaller.
 
 <img src="docs/screenshots/rules.png" width="49%" alt="Rules"> <img src="docs/screenshots/screenshots.png" width="49%" alt="Screenshot workflow">
 
