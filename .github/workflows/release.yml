@@ -16,6 +16,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build Squeeze.app
         run: ./build.sh --zip
+      - name: Show the compiled app icon
+        run: |
+          cat build/actool.log 2>/dev/null || true
+          A=build/Squeeze.app/Contents/Resources/Assets.car
+          if [ -f "$A" ]; then
+            xcrun assetutil --info "$A" | grep -E '"(Name|Appearance|RenditionName|AssetType|PixelWidth)"' | sort | uniq -c
+            /usr/libexec/PlistBuddy -c "Print :CFBundleIconName" build/Squeeze.app/Contents/Info.plist
+          else
+            echo "No Assets.car built"
+          fi
       - name: Show build log on failure
         if: failure()
         run: cat build/compile.log

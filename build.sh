@@ -15,6 +15,21 @@ rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 cp $BIN $APP/Contents/MacOS/Squeeze
 
+# Where full Xcode is installed (the GitHub release build), also compile the layered
+# Icon Composer icon: macOS 26+ then shows the dark version in dark mode. The .icns below
+# stays as the icon everywhere else (Command Line Tools builds, older macOS).
+ICON_STACK=0
+if xcrun --find actool >/dev/null 2>&1; then
+  if xcrun actool Resources/AppIcon.icon --compile $APP/Contents/Resources --app-icon AppIcon \
+       --platform macosx --target-device mac --minimum-deployment-target 14.0 \
+       --output-partial-info-plist build/actool-partial.plist \
+       --output-format human-readable-text --errors --warnings > build/actool.log 2>&1 \
+     && [[ -f $APP/Contents/Resources/Assets.car ]]; then
+    ICON_STACK=1
+  else
+    cat build/actool.log; echo "actool failed: keeping the plain icon"
+  fi
+fi
 iconutil -c icns Resources/AppIcon.iconset -o $APP/Contents/Resources/AppIcon.icns
 cp Resources/MenuBarIcon*.png $APP/Contents/Resources/
 
@@ -29,8 +44,8 @@ cat > $APP/Contents/Info.plist <<'PLIST'
   <key>CFBundleExecutable</key><string>Squeeze</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.3.3</string>
-  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>1.3.4</string>
+  <key>CFBundleVersion</key><string>9</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -71,6 +86,8 @@ cat > $APP/Contents/Info.plist <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+[[ $ICON_STACK == 1 ]] && plutil -insert CFBundleIconName -string AppIcon $APP/Contents/Info.plist
 
 codesign --force --sign - $APP >/dev/null 2>&1
 echo "Built $APP"
