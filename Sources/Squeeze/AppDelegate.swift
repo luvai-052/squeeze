@@ -410,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for url in urls where url.scheme == "squeeze" { handleURL(url) }
     }
 
-    /// squeeze://optimise?path=/a.png&path=/b.mov&aggressive=1&downscale=0.5&convert=jpg&crop=16:9
+    /// squeeze://optimise?path=/a.png&path=/b.mov&aggressive=1&downscale=0.5&convert=jpg&crop=16:9&remove-bg=1
     /// squeeze://clipboard?aggressive=1   squeeze://pause   squeeze://resume
     private func handleURL(_ url: URL) {
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -425,6 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         o.speed = v("speed").flatMap(Double.init)
         o.maxFPS = v("fps").flatMap(Int.init)
         o.targetBytes = v("target").flatMap(TargetPreset.parse)
+        o.removeBackground = ["1", "true", "yes"].contains(v("removeBackground") ?? v("remove-bg") ?? "")
         switch url.host ?? "" {
         case "optimise", "optimize":
             let paths = q.filter { $0.name == "path" }.compactMap(\.value)
@@ -458,6 +459,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         case "cancel":   // squeeze://cancel stops every queued and running job, leaving the files as they were
             for it in Engine.shared.recent where it.status == .working { Engine.shared.cancel(it.id) }
+        case "remove-bg":   // squeeze://remove-bg cuts out the newest finished image card (same as its menu item)
+            if let it = Engine.shared.recent.first(where: { $0.kind == .image && $0.status != .working }) {
+                var o = it.options; o.removeBackground = true
+                Engine.shared.reprocess(it.id, options: o)
+            }
         case "hud":      // debug: squeeze://hud?out=/x.png renders the result cards
             if let out = v("out") { HUD.shared.snapshot(to: out) }
         case "pause":    // squeeze://pause, or squeeze://pause?hours=8

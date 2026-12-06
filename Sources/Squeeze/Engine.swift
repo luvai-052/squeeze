@@ -63,10 +63,12 @@ struct Options: Hashable {
     var maxHeight: Int? = nil         // cap video height (keeps aspect)
     var pdfDPI: Int? = nil            // overrides the PDF image resolution
     var skipOptimise = false          // rules that only rename / move
+    /// Cut the subject out (images): saved as a new transparent file next to the original
+    var removeBackground = false
 
     /// A transform is kept even when the file gets bigger (the user asked for it).
     var isTransform: Bool {
-        downscale != nil || convert != nil || crop != nil || removeAudio || speed != nil || maxFPS != nil
+        downscale != nil || convert != nil || crop != nil || removeAudio || speed != nil || maxFPS != nil || removeBackground
     }
 
     static let imageTargets = ["jpg", "png", "heic", "avif", "gif", "webp", "tiff"]
@@ -83,6 +85,15 @@ struct Options: Hashable {
             }
         }
         if kind != .video { o.removeAudio = false; o.speed = nil; o.maxFPS = nil }
+        if kind != .image { o.removeBackground = false }
+        if o.removeBackground {
+            // a cutout needs transparency: PNG (works everywhere) unless another
+            // transparent format was picked explicitly
+            let png: String? = normExt(ext) == "png" ? nil : "png"
+            if let c = o.convert {
+                if !BackgroundRemover.alphaFormats.contains(c) || (c == "webp" && Tools.cwebp == nil) { o.convert = png }
+            } else { o.convert = png }
+        }
         if kind == .pdf { o.downscale = nil }
         if let d = o.downscale, !(d > 0 && d < 1) { o.downscale = nil }
         return o
@@ -364,6 +375,11 @@ final class Engine {
         var dest: URL
         if let prev = previousOutput, prev != it.original, normExt(prev.pathExtension) == normExt(produced.pathExtension) {
             dest = prev   // re-running a converted / renamed / moved result: replace it where it is
+        } else if it.options.removeBackground {
+            // never replace the photo itself: the cutout is a new file beside it
+            let name = it.original.deletingPathExtension().lastPathComponent + "-no-bg"
+            dest = Engine.unique(it.original.deletingLastPathComponent().appendingPathComponent(name)
+                .appendingPathExtension(produced.pathExtension))
         } else if sameExt {
             dest = it.original
         } else {
@@ -385,7 +401,7 @@ final class Engine {
         it.output = dest
         it.newSize = fileSize(dest)
         it.status = .done
-        Prefs.addSaved(it.oldSize - it.newSize)
+        if !it.options.removeBackground { Prefs.addSaved(it.oldSize - it.newSize) }
     }
 
     /// Rename / move / file into monthly folders after the job (rules + screenshots).
@@ -471,6 +487,8 @@ final class Engine {
     }
 
     /// Removes old backups, clipboard temp files and leftovers. Run once at launch.
+    private let launched = Date()
+
     func cleanup() {
         let fm = FileManager.default
         let keepDays = Prefs.backupDays
@@ -485,7 +503,11 @@ final class Engine {
             let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
             if m < dayAgo { try? fm.removeItem(at: f) }
         }
-        for d in (try? fm.contentsOfDirectory(at: tmpRoot, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: d) }
+        // Leftovers from earlier runs only: jobs started since launch are still using theirs
+        for d in (try? fm.contentsOfDirectory(at: tmpRoot, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            let made = (try? d.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+            if made < launched { try? fm.removeItem(at: d) }
+        }
     }
 
     var backupsSize: Int64 {

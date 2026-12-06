@@ -103,6 +103,13 @@ xychart-beta
 
 ## What's new
 
+### 1.4 – remove background
+
+- **Remove background from images.** Drop a photo on *Remove BG* in the drop zone, or pick *Remove background* from a result card's ⋯ menu after it has been compressed. Squeeze cuts the subject out into a new transparent PNG next to the photo (`photo-no-bg.png`). The original is never touched, and a card that was already compressed is cut out from the untouched backup, not the compressed copy.
+- It uses Apple's on-device subject-lifting model, the same one behind *Remove Background* in Photos and Preview. It ships with macOS (no download, Squeeze stays small), runs on the Neural Engine in well under a second, and nothing leaves your Mac. Works best on a clear subject: people, pets, products, objects. Photos with no clear subject, like a landscape, say *No subject found* instead of producing a bad cutout.
+- `squeeze optimise photo.jpg --remove-bg`, or `squeeze://optimise?path=…&remove-bg=1`. Cutouts are PNG by default; add `--convert webp` (or HEIC/AVIF/TIFF) for another transparent format.
+- Fixed: the first file after launch could fail with *Can't write* because start-up cleanup removed its temp folder.
+
 ### 1.3 – cancel and timed pause
 
 - **Cancel mid-compression.** Each result card has a ✕ next to its progress bar. It stops the encoder at once and leaves your original exactly as it was: Squeeze only ever writes into a temp folder, and the result replaces nothing until the very end. Queued files can be cancelled too, and *Stop* on a bulk job now also stops the file in progress.
@@ -140,8 +147,8 @@ All four run on the existing event-driven watchers, so idle cost is unchanged (r
 |---|---|
 | **Clipboard** | Copied images (screenshots, "Copy Image") are optimised before you paste. |
 | **Folder watching** | New images, videos and PDFs in the folders you choose. Defaults are Desktop and Downloads, with per-type size limits. |
-| **Drop zone** | Drag any file or folder and a panel appears with Optimise, Aggressive, Downscale, Remove audio, To JPEG/HEIC/MP4/GIF and Fit under Discord/WhatsApp/Email. |
-| **Result cards** | Live progress with time left, and a cancel button that stops the job and keeps the original untouched. Then before → after size, drag the file out, Restore, Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
+| **Drop zone** | Drag any file or folder and a panel appears with Optimise, Aggressive, Downscale, Remove background, Remove audio, To JPEG/HEIC/MP4/GIF and Fit under Discord/WhatsApp/Email. |
+| **Result cards** | Live progress with time left, and a cancel button that stops the job and keeps the original untouched. Then before → after size, drag the file out, Restore, Remove background, Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
 | **Images** | PNG (smart palette or lossless), JPEG, HEIC, AVIF, GIF, TIFF and WebP. Convert, downscale, crop and strip metadata. |
 | **Videos** | HEVC or H.264 on the hardware encoder. Downscale, crop, cap FPS, speed up, remove audio, or convert to MP4/MOV/GIF. |
 | **PDFs** | Three levels: print 300 dpi, balanced 150 dpi, or smallest 72 dpi. Crop pages to an aspect ratio. |
@@ -149,7 +156,7 @@ All four run on the existing event-driven watchers, so idle cost is unchanged (r
 | **Pause** | From the menu bar: for 1, 8 or 24 hours, or until you resume. Watchers fully stop while paused. |
 | **Shortcuts** | ⌃⇧C clipboard · ⌃⇧A aggressive · ⌃⇧D downscale · ⌃⇧R restore last · ⌃⇧P pause |
 | **Finder** | Right-click files or folders → Quick Actions → Optimise with Squeeze |
-| **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, or a whole folder: `squeeze optimise ~/Pictures` |
+| **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, `--remove-bg`, or a whole folder: `squeeze optimise ~/Pictures` |
 | **Automation** | `squeeze://optimise?path=…&target=10MB`, `squeeze://clipboard`, `squeeze://cancel` (stop all jobs), `squeeze://pause` (or `?hours=8`) and `squeeze://resume`, usable from the Shortcuts app |
 
 Squeeze works out of the box with macOS's built-in encoders and ffmpeg. These optional tools make files smaller:

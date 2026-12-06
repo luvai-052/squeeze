@@ -225,7 +225,14 @@ struct ResultCard: View {
 
     /// Savings on the preview, so the text below stays one short line
     @ViewBuilder private var badge: some View {
-        if item.status == .done && item.newSize != item.oldSize {
+        if item.status == .done && item.options.removeBackground {
+            // a cutout is a new file, so a size change against the photo means little
+            Text("No background")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.accentColor, in: Capsule())
+        } else if item.status == .done && item.newSize != item.oldSize {
             let smaller = item.newSize < item.oldSize
             let pct = Int((abs(item.savedFraction) * 100).rounded())
             Text(smaller ? "−\(pct)%" : "+\(pct)%")
@@ -338,6 +345,10 @@ struct ActionBar: View {
             icon("doc.on.doc", "Copy file") { Clipboard.write(item.output) }
             icon("folder", "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.output]) }
             Menu {
+                if item.kind == .image && !item.options.removeBackground {
+                    Button("Remove background") { redo { $0.removeBackground = true } }
+                    Divider()
+                }
                 if item.kind != .pdf {
                     Menu("Convert to") {
                         ForEach(item.kind == .image ? Options.imageTargets : Options.videoTargets, id: \.self) { ext in
@@ -448,8 +459,10 @@ final class DropModel: ObservableObject {
             let toJPEG = a("To JPEG", "photo") { $0.convert = "jpg" }
             let toHEIC = a("To HEIC", "photo.stack") { $0.convert = "heic" }
             let allJPEG = exts.isSubset(of: ["jpg"])
-            primary = [optimise, aggressive, half2, allJPEG ? toHEIC : toJPEG, discord]
-            more = (allJPEG ? [] : [toHEIC]) + others
+            let cutout = DropAction(title: "Remove BG", caption: "Keeps original", symbol: "person.and.background.dotted",
+                                    options: { var o = Options(); o.removeBackground = true; return o }())
+            primary = [optimise, aggressive, half2, cutout, discord]
+            more = (allJPEG ? [toHEIC] : [toJPEG, toHEIC]) + others
         } else if !hasFolder && kinds == [.video] {
             heading = "Drop \(noun("video"))"
             let mute = a("Mute", "speaker.slash.fill") { $0.removeAudio = true }

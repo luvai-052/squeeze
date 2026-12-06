@@ -16,6 +16,7 @@ enum CLI {
                               mp4 | mov | gif (videos)
           --crop SPEC         aspect "16:9" or exact size "1200x675"
           --remove-audio      drop audio track (videos)
+          --remove-bg         cut the subject out into a new transparent PNG (images)
           --speed X           speed up video, e.g. 2
           --fps N             cap frame rate (videos)
       -t, --target SIZE       fit under a size, e.g. 10MB (Discord), 25MB (email), 500KB
@@ -44,6 +45,7 @@ enum CLI {
                 guard let c = next().flatMap(CropSpec.parse) else { fputs("invalid --crop\n", stderr); return 2 }
                 o.crop = c
             case "--remove-audio": o.removeAudio = true
+            case "--remove-bg": o.removeBackground = true
             case "--speed": o.speed = next().flatMap(Double.init)
             case "--fps": o.maxFPS = next().flatMap(Int.init)
             case "-t", "--target":

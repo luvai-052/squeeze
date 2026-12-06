@@ -41,7 +41,7 @@ enum ImageOptimiser {
         let props = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
         let w = props[kCGImagePropertyPixelWidth] as? Int ?? 0
         let h = props[kCGImagePropertyPixelHeight] as? Int ?? 0
-        let needsPixels = o.downscale != nil || o.crop != nil
+        let needsPixels = o.downscale != nil || o.crop != nil || o.removeBackground
 
         // Animated GIF → GIF keeps its frames
         if inExt == "gif" && frames > 1 && target == "gif" {
@@ -76,6 +76,7 @@ enum ImageOptimiser {
         // Pixel pipeline: decode (downscaled at decode time – cheap), crop, encode
         var img = try decode(src, w, h, o.downscale)
         if let c = o.crop { img = try crop(img, c) }
+        if o.removeBackground { img = try BackgroundRemover.cutout(img) }
 
         if target == "webp" {
             guard let cwebp = Tools.cwebp else { throw OptError("WebP output needs cwebp (brew install webp)") }
