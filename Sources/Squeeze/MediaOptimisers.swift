@@ -150,7 +150,16 @@ enum PDFOptimiser {
             var args = ["-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite",
                         "-dCompatibilityLevel=1.6", "-dPDFSETTINGS=/\(level)",
                         "-dDetectDuplicateImages=true", "-dCompressFonts=true", "-dSubsetFonts=true",
-                        "-dPassThroughJPEGImages=false"]
+                        "-dPassThroughJPEGImages=false",
+                        // Keep colours as they are. The presets convert every image to sRGB,
+                        // which Ghostscript does pixel by pixel through its colour management:
+                        // over 90% of the time on image-heavy PDFs (54 s → 4 s on a brandbook)
+                        // for no size gain, and it can drop images that carry ICC profiles.
+                        "-sColorConversionStrategy=LeaveColorUnchanged",
+                        // Write at 72 dpi. At the default 720, pages are wrapped in a 0.1× scale
+                        // and macOS (Preview, Quick Look, Safari) applies that scale to soft masks
+                        // twice: pages with transparency render as a tiny box or go blank.
+                        "-r72"]
             for kind in ["Color", "Gray"] {
                 args += ["-dDownsample\(kind)Images=true", "-d\(kind)ImageResolution=\(dpi)",
                          "-d\(kind)ImageDownsampleThreshold=1.0", "-d\(kind)ImageDownsampleType=/Bicubic",

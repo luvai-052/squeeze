@@ -208,7 +208,7 @@ final class Engine {
         item.post = post
         item.batch = batch
         item.oldSize = fileSize(url)
-        submit(item, input: url, previousOutput: nil)
+        submit(item, input: url, previousOutput: nil, background: source == .watcher)
         return item.id
     }
 
@@ -221,7 +221,7 @@ final class Engine {
         item.started = nil
         item.progress = nil
         item.progressAt = nil
-        submit(item, input: input, previousOutput: item.output)
+        submit(item, input: input, previousOutput: item.output, background: false)
     }
 
     /// Stops a queued or running job. The file stays exactly as it was before the job:
@@ -276,13 +276,16 @@ final class Engine {
         onUpdate?(it)
     }
 
-    private func submit(_ item: Item, input: URL, previousOutput: URL?) {
+    /// `background`: picked up automatically, so low-impact mode may slow it down. Jobs the
+    /// user started (drops, menus, card actions, bulk folders) run at full speed.
+    private func submit(_ item: Item, input: URL, previousOutput: URL?, background: Bool) {
         publish(item)
         let q = item.kind == .image ? imageQueue : heavyQueue
         let id = item.id
         let job = JobProgress { f in DispatchQueue.main.async { self.live(id) { $0.progress = f; $0.progressAt = Date() } } }
+        job.background = background
         jobsLock.lock(); jobs[id] = job; jobsLock.unlock()
-        q.addOperation { [self] in
+        let op = BlockOperation { [self] in
             defer { jobsLock.lock(); if jobs[id] === job { jobs[id] = nil }; jobsLock.unlock() }
             // cancelled while waiting: its card already says so
             if job.isCancelled { return }
@@ -299,6 +302,8 @@ final class Engine {
             }
             DispatchQueue.main.async { self.publish(it) }
         }
+        if !background { op.qualityOfService = .userInitiated }
+        q.addOperation(op)
     }
 
     /// Progress/start updates for a job that's still running (ignored once it has finished).

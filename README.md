@@ -103,6 +103,12 @@ xychart-beta
 
 ## What's new
 
+### 1.4.1 – PDFs 15× faster, and fixed for Preview
+
+- **Image-heavy PDFs compress up to 15× faster.** A 52 MB, 33-page brandbook went from 54 s to under 5 s. Ghostscript was converting every image to sRGB one pixel at a time; colours are now left as they are, which also keeps them more faithful.
+- **Fixed: PDFs with transparency could break in Preview.** Pages with soft masks rendered as a tiny box or went blank in Preview, Quick Look and Safari, and some lost their images entirely. If a PDF compressed with an earlier version looks wrong, use Restore on its card or re-run it from the backup.
+- **Files you start yourself run at full speed.** Low-impact mode now applies only to files Squeeze finds on its own in watched folders. Drops, menu actions, card actions, bulk folders and the CLI no longer wait on efficiency cores.
+
 ### 1.4 – remove background
 
 - **Remove background from images.** Drop a photo on *Remove BG* in the drop zone, or pick *Remove background* from a result card's ⋯ menu after it has been compressed. Squeeze cuts the subject out into a new transparent PNG next to the photo (`photo-no-bg.png`). The original is never touched, and a card that was already compressed is cut out from the untouched backup, not the compressed copy.

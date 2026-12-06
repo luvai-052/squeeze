@@ -37,7 +37,7 @@ enum Tools {
     struct Result { let status: Int32; let stderr: String }
 
     /// Runs a tool and blocks the calling (background) thread until it exits.
-    /// In low-impact mode the tool is wrapped in `taskpolicy -b`, which gives it
+    /// In low-impact mode, jobs from watched folders wrap the tool in `taskpolicy -b`, which gives it
     /// Darwin background priority: efficiency cores only on Apple Silicon,
     /// throttled disk I/O, and it yields to anything you are actively doing.
     /// `progress` turns a line of the tool's stdout into a 0…1 fraction for the running job.
@@ -47,7 +47,7 @@ enum Tools {
         try JobProgress.check()
         let fm = FileManager.default
         let p = Process()
-        if Prefs.lowImpact, fm.isExecutableFile(atPath: "/usr/sbin/taskpolicy") {
+        if Prefs.lowImpact, JobProgress.current?.background == true, fm.isExecutableFile(atPath: "/usr/sbin/taskpolicy") {
             p.executableURL = URL(fileURLWithPath: "/usr/sbin/taskpolicy")
             p.arguments = ["-b", exe] + args
         } else {

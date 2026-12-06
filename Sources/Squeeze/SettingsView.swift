@@ -900,7 +900,7 @@ struct BatteryPane: View {
             Card(title: "Performance",
                  footer: "Videos and PDFs always run one at a time. Everything pauses if your Mac gets hot.") {
                 SwitchRow(title: "Low-impact mode",
-                          subtitle: "Runs on efficiency cores at background priority – slower, but you won't notice it",
+                          subtitle: "Files from watched folders run on efficiency cores, so you won't notice them. Files you drop or pick run at full speed.",
                           symbol: "tortoise.fill", color: .green, isOn: $lowImpact)
                 RowDivider()
                 Row(title: "Parallel image jobs", subtitle: "More finishes batches faster but uses more CPU",

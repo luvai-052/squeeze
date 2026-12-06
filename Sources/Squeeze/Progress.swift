@@ -17,6 +17,9 @@ final class JobProgress {
     private var lastTime = Date.distantPast
     private var cancelled = false
     private var process: Process?
+    /// Files Squeeze picked up on its own (watched folders). Only these run at background
+    /// priority in low-impact mode; anything the user started and is waiting for runs at full speed.
+    var background = false
 
     init(_ send: @escaping (Double) -> Void) { self.send = send }
 

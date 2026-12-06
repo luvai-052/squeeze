@@ -75,10 +75,10 @@ enum CLI {
         if urls.isEmpty { print("Nothing new to optimise (files Squeeze already optimised are skipped)."); return 0 }
         var saved: Int64 = 0
         for url in urls {
-            // Same QoS as the app's queues: background (efficiency cores) in low-impact mode
+            // Someone is waiting at the terminal: full speed, like files dropped on the app
             var it: Item!
             let done = DispatchSemaphore(value: 0)
-            DispatchQueue.global(qos: Prefs.lowImpact ? .background : .utility).async {
+            DispatchQueue.global(qos: .userInitiated).async {
                 it = Engine.shared.runSync(url, options: o, makeBackup: backup)
                 done.signal()
             }
