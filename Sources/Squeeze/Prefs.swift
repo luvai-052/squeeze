@@ -4,6 +4,10 @@ import IOKit.ps
 /// UserDefaults keys. SwiftUI settings views bind to these with @AppStorage.
 enum K {
     static let paused = "paused"
+    /// Links (squeeze://optimise?path=…) may change files without asking each time
+    static let trustLinks = "trustLinks"
+    /// Hidden, off by default: squeeze:// links that render panels to a PNG (for testing)
+    static let debugHooks = "debugHooks"
     static let pausedUntil = "pausedUntil"
     static let lowImpact = "lowImpact"
     static let pauseOnBattery = "pauseOnBattery"

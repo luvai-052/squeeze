@@ -203,6 +203,9 @@ final class Engine {
     /// `urgent`: found automatically but awaited right away (screenshots), so it skips low-impact mode.
     func optimise(_ url: URL, options: Options = Options(), source: Source,
                   post: PostActions? = nil, batch: UUID? = nil, urgent: Bool = false) -> UUID? {
+        // A symlink is optimised where it points: its own size is not the file's, and
+        // replacing it would turn the link into a copy.
+        let url = url.resolvingSymlinksInPath()
         guard let kind = MediaKind.of(url) else { return nil }
         var item = Item(id: UUID(), original: url, output: url, kind: kind, source: source,
                         options: options.sanitised(for: kind, ext: url.pathExtension))
@@ -259,6 +262,7 @@ final class Engine {
     // MARK: - Sync API (CLI)
 
     func runSync(_ url: URL, options: Options, makeBackup: Bool) -> Item {
+        let url = url.resolvingSymlinksInPath()
         let kind = MediaKind.of(url) ?? .image
         var it = Item(id: UUID(), original: url, output: url, kind: kind, source: .manual,
                       options: options.sanitised(for: kind, ext: url.pathExtension))
@@ -395,12 +399,17 @@ final class Engine {
         if let prev = previousOutput, prev != it.original, prev != dest { try? fm.removeItem(at: prev) }
 
         let attrs = try? fm.attributesOfItem(atPath: (fm.fileExists(atPath: it.original.path) ? it.original : input).path)
+        // Always keep the original's permissions, and set them before the result is moved
+        // into place: a private (owner-only) file must never become readable by others,
+        // not even for a moment.
+        if let perms = attrs?[.posixPermissions] {
+            try? fm.setAttributes([.posixPermissions: perms], ofItemAtPath: produced.path)
+        }
         try Engine.place(moving: produced, at: dest)
         if Prefs.keepDates, let a = attrs {
             var keep: [FileAttributeKey: Any] = [:]
             keep[.creationDate] = a[.creationDate]
             keep[.modificationDate] = a[.modificationDate]
-            keep[.posixPermissions] = a[.posixPermissions]
             try? fm.setAttributes(keep, ofItemAtPath: dest.path)
         }
         Marker.set(dest)

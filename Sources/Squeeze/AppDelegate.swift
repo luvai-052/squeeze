@@ -412,6 +412,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// squeeze://optimise?path=/a.png&path=/b.mov&aggressive=1&downscale=0.5&convert=jpg&crop=16:9&remove-bg=1
     /// squeeze://clipboard?aggressive=1   squeeze://pause   squeeze://resume
+    /// Asks before a link changes files. "Always allow" is remembered (for Shortcuts).
+    private func confirmLink(_ paths: [URL], _ o: Options) -> Bool {
+        if Prefs.d.bool(forKey: K.trustLinks) { return true }
+        let home = NSHomeDirectory()
+        let names = paths.prefix(3).map { $0.path.hasPrefix(home) ? "~" + $0.path.dropFirst(home.count) : $0.path }
+        var what: [String] = []
+        if o.aggressive { what.append("aggressive") }
+        if let d = o.downscale { what.append("downscale to \(Int(d * 100))%") }
+        if let c = o.convert { what.append("convert to \(c.uppercased())") }
+        if o.crop != nil { what.append("crop") }
+        if o.targetBytes != nil { what.append("fit under a size") }
+        if o.removeBackground { what.append("remove background") }
+        let a = NSAlert()
+        a.messageText = "A link wants Squeeze to optimise \(paths.count == 1 ? "this item" : "\(paths.count) items")"
+        a.informativeText = names.joined(separator: "\n") + (paths.count > 3 ? "\n…" : "")
+            + (what.isEmpty ? "" : "\n\n" + what.joined(separator: ", ").capitalizedFirst)
+            + "\n\nOnly allow this if you started it, for example from a shortcut."
+        a.addButton(withTitle: "Optimise")
+        a.addButton(withTitle: "Cancel")
+        a.showsSuppressionButton = true
+        a.suppressionButton?.title = "Always allow links (for Shortcuts)"
+        NSApp.activate()
+        let ok = a.runModal() == .alertFirstButtonReturn
+        if ok && a.suppressionButton?.state == .on { Prefs.d.set(true, forKey: K.trustLinks) }
+        return ok
+    }
+
     private func handleURL(_ url: URL) {
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let q = comps?.queryItems ?? []
@@ -426,18 +453,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         o.maxFPS = v("fps").flatMap(Int.init)
         o.targetBytes = v("target").flatMap(TargetPreset.parse)
         o.removeBackground = ["1", "true", "yes"].contains(v("removeBackground") ?? v("remove-bg") ?? "")
+        // The render-to-PNG links write wherever they're told, so they only work when
+        // turned on by hand (defaults write local.squeeze.app debugHooks -bool true).
+        let debug = Prefs.d.bool(forKey: K.debugHooks)
         switch url.host ?? "" {
         case "optimise", "optimize":
             let paths = q.filter { $0.name == "path" }.compactMap(\.value)
                 .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            AppDelegate.route(paths, o)
+            // Any web page or app can open a squeeze:// link, so a link never changes files
+            // without the user saying yes (once, or always for Shortcuts).
+            if !paths.isEmpty && confirmLink(paths, o) { AppDelegate.route(paths, o) }
         case "clipboard": clipboard.optimiseNow(o)
         case "settings":
             if let p = v("pane").flatMap(Pane.init(rawValue:)) { SettingsModel.shared.pane = p }
             if v("rule") == "first" { SettingsModel.shared.openRule = RulesStore.shared.rules.first?.id }
             openSettings()
             // debug: squeeze://settings?pane=images&snapshot=/tmp/x.png renders the window to a PNG
-            if let out = v("snapshot") {
+            if debug, let out = v("snapshot") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                     guard let view = self?.settingsWindow?.contentView?.superview ?? self?.settingsWindow?.contentView,
                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -447,7 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         case "panels":   // debug: squeeze://panels?out=/dir&path=a&path=b renders the drop zone for those files
             let paths = q.filter { $0.name == "path" }.compactMap(\.value).map { URL(fileURLWithPath: $0) }
-            guard let dir = v("out") else { break }
+            guard debug, let dir = v("out") else { break }
             DropZone.shared.show(paths)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 DropZone.shared.snapshot(to: dir + "/drop.png")
@@ -465,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Engine.shared.reprocess(it.id, options: o)
             }
         case "hud":      // debug: squeeze://hud?out=/x.png renders the result cards
-            if let out = v("out") { HUD.shared.snapshot(to: out) }
+            if debug, let out = v("out") { HUD.shared.snapshot(to: out) }
         case "pause":    // squeeze://pause, or squeeze://pause?hours=8
             Prefs.pause(hours: v("hours").flatMap(Double.init).flatMap { $0 > 0 ? $0 : nil }); applyConfig(force: true)
         case "resume": Prefs.paused = false; applyConfig(force: true)
@@ -491,4 +523,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         AppDelegate.route(urls, o)
     }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

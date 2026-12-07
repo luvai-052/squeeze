@@ -103,6 +103,13 @@ xychart-beta
 
 ## What's new
 
+### 1.4.3 – security fixes
+
+- **Links ask before changing files.** Any web page or app can open a `squeeze://` link, so `squeeze://optimise?path=…` now asks first and shows which files and what it will do. Tick *Always allow links* once if you use Squeeze from Shortcuts.
+- **Private files stay private.** A file that only you can read keeps those permissions after optimising. Before, it could become readable by other accounts on the Mac when *Keep file dates* was off.
+- **Test-only links are off.** The links that render Squeeze's panels to a PNG for testing could be pointed at any file and overwrite it. They now only work when turned on by hand.
+- **Symlinks** are optimised where they point, and the link stays a link.
+
 ### 1.4.2 – picks up new files in under half a second
 
 - **Screenshots and downloads are picked up instantly.** From the file appearing to the compressed result: about 0.45 s, down from 3.5–3.9 s. macOS now reports the new file at once instead of after a 1.5 s batch, and files that arrive finished (screenshots, browser downloads) start right away: Squeeze reads the last few bytes to confirm the file is complete instead of waiting 2 s for the size to settle. Files still being written are left alone until they stop growing, as before.
@@ -171,7 +178,7 @@ All four run on the existing event-driven watchers, so idle cost is unchanged (r
 | **Shortcuts** | ⌃⇧C clipboard · ⌃⇧A aggressive · ⌃⇧D downscale · ⌃⇧R restore last · ⌃⇧P pause |
 | **Finder** | Right-click files or folders → Quick Actions → Optimise with Squeeze |
 | **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, `--remove-bg`, or a whole folder: `squeeze optimise ~/Pictures` |
-| **Automation** | `squeeze://optimise?path=…&target=10MB`, `squeeze://clipboard`, `squeeze://cancel` (stop all jobs), `squeeze://pause` (or `?hours=8`) and `squeeze://resume`, usable from the Shortcuts app |
+| **Automation** | `squeeze://optimise?path=…&target=10MB` (asks before changing files unless you allow links), `squeeze://clipboard`, `squeeze://cancel` (stop all jobs), `squeeze://pause` (or `?hours=8`) and `squeeze://resume`, usable from the Shortcuts app |
 
 Squeeze works out of the box with macOS's built-in encoders and ffmpeg. These optional tools make files smaller:
 
