@@ -171,6 +171,12 @@ enum Screenshots {
         return NSHomeDirectory() + "/Desktop"
     }
 
+    /// The preview in the corner after a capture (on unless turned off in ⌘⇧5 → Options).
+    /// While it's showing, macOS hasn't written the file yet.
+    static var floatingThumbnail: Bool {
+        UserDefaults(suiteName: "com.apple.screencapture")?.object(forKey: "show-thumbnail") as? Bool ?? true
+    }
+
     /// macOS tags its captures with this Spotlight attribute – no guessing from file names.
     static func isScreenshot(_ url: URL) -> Bool {
         let n = getxattr(url.path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, 0)

@@ -103,6 +103,14 @@ xychart-beta
 
 ## What's new
 
+### 1.4.2 – picks up new files in under half a second
+
+- **Screenshots and downloads are picked up instantly.** From the file appearing to the compressed result: about 0.45 s, down from 3.5–3.9 s. macOS now reports the new file at once instead of after a 1.5 s batch, and files that arrive finished (screenshots, browser downloads) start right away: Squeeze reads the last few bytes to confirm the file is complete instead of waiting 2 s for the size to settle. Files still being written are left alone until they stop growing, as before.
+- **Copied images are handled in about 0.1–0.5 s.** The clipboard is checked about 3 times a second while you're using the Mac, and once a second when you're away, same as before. Each check takes about 1 µs.
+- **Screenshots run at normal priority** even in low-impact mode, since you usually paste them right away. Downloads stay low-impact.
+- **A tip in Screenshots settings** when macOS's floating thumbnail is on: macOS only saves the screenshot once that preview slides away, about 5 s later.
+- Idle cost is unchanged: no polling of folders, no CPU while nothing happens.
+
 ### 1.4.1 – PDFs 15× faster, and fixed for Preview
 
 - **Image-heavy PDFs compress up to 15× faster.** A 52 MB, 33-page brandbook went from 54 s to under 5 s. Ghostscript was converting every image to sRGB one pixel at a time; colours are now left as they are, which also keeps them more faithful.

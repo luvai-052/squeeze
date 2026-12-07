@@ -42,13 +42,26 @@ final class ClipboardWatcher {
     func start() {
         guard timer == nil else { return }
         lastCount = NSPasteboard.general.changeCount
-        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
-        t.tolerance = 0.5
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        schedule()
     }
 
     func stop() { timer?.invalidate(); timer = nil }
+
+    /// Checks ~3× a second while you're using the Mac (a copy can only happen then), and
+    /// once a second when there has been no keyboard or mouse input for 10 s – so an idle
+    /// Mac costs no more than before. The idle time is a plain counter read, no permission needed.
+    private func schedule() {
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0) ?? .mouseMoved)
+        let active = idle < 10
+        let t = Timer(timeInterval: active ? 0.3 : 1.0, repeats: false) { [weak self] _ in
+            guard let self, self.timer != nil else { return }
+            self.tick()
+            if self.timer != nil { self.schedule() }   // tick may have stopped watching
+        }
+        t.tolerance = active ? 0.1 : 0.5
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
 
     private func tick() {
         let pb = NSPasteboard.general
@@ -110,8 +123,8 @@ final class ClipboardWatcher {
 
 // MARK: - Folders (FSEvents)
 
-/// Kernel-driven file events: zero cost while nothing changes. Events are batched with
-/// a 1.5 s latency, our own writes are ignored (IgnoreSelf), and only files directly in
+/// Kernel-driven file events: zero cost while nothing changes. The first event arrives at
+/// once, later ones are batched per 0.3 s, our own writes are ignored (IgnoreSelf), and only files directly in
 /// a watched folder that were *just* created/downloaded are considered.
 final class FolderWatcher {
     private var stream: FSEventStreamRef?
@@ -143,10 +156,14 @@ final class FolderWatcher {
                 if let p = arr[i] as? String { me.event(p, flags[i]) }
             }
         }
+        // NoDefer: the first event after a quiet spell is delivered at once; what follows is
+        // batched per 0.3 s. Screenshots and downloads are written under a hidden name and then
+        // renamed, so the rename is the second event – a short batch keeps that fast too.
+        // Nothing runs while the folders are quiet.
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes |
-                                             kFSEventStreamCreateFlagIgnoreSelf)
+                                             kFSEventStreamCreateFlagIgnoreSelf | kFSEventStreamCreateFlagNoDefer)
         guard let s = FSEventStreamCreate(kCFAllocatorDefault, cb, &ctx, Array(map.keys) as CFArray,
-                                          FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.5, flags) else { return }
+                                          FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, flags) else { return }
         FSEventStreamSetDispatchQueue(s, queue)
         FSEventStreamStart(s)
         stream = s
@@ -185,21 +202,61 @@ final class FolderWatcher {
 
         pending.insert(path)
         let app = NSWorkspace.shared.frontmostApplication?.localizedName
-        waitUntilSettled(url, app: app, lastSize: -1, tries: 0)
+        // Screenshots and browser downloads arrive whole (written under a temporary name,
+        // then renamed). If the file already ends the way a finished file does, start now.
+        let size = fileSize(url)
+        if size > 0, FolderWatcher.hasCompleteEnding(url, size: size) {
+            ready(url, app: app)
+        } else {
+            waitUntilSettled(url, app: app, lastSize: size, tries: 0)
+        }
     }
 
-    /// Wait until the file stops growing (downloads, screen recordings being written).
-    private func waitUntilSettled(_ url: URL, app: String?, lastSize: Int64, tries: Int) {
-        queue.asyncAfter(deadline: .now() + 1.0, qos: .utility) { [weak self] in
+    private func ready(_ url: URL, app: String?) {
+        pending.remove(url.path)
+        DispatchQueue.main.async { self.onFile?(url, app) }
+    }
+
+    /// Still being written (a slow copy, a screen recording): wait until it stops growing.
+    /// Formats with a recognisable ending start as soon as it's there; others need the size
+    /// to hold still for a full second.
+    private func waitUntilSettled(_ url: URL, app: String?, lastSize: Int64, tries: Int, stableFor: Double = 0) {
+        let delay = tries == 0 ? 0.3 : tries == 1 ? 0.7 : 1.0
+        queue.asyncAfter(deadline: .now() + delay, qos: .utility) { [weak self] in
             guard let self else { return }
             guard FileManager.default.fileExists(atPath: url.path) else { self.pending.remove(url.path); return }
             let size = fileSize(url)
-            if size > 0 && size == lastSize || tries > 600 {
-                self.pending.remove(url.path)
-                DispatchQueue.main.async { self.onFile?(url, app) }
+            let stable = size > 0 && size == lastSize ? stableFor + delay : 0
+            if stable > 0 && FolderWatcher.hasCompleteEnding(url, size: size) || stable >= 1.0 || tries > 600 {
+                self.ready(url, app: app)
             } else {
-                self.waitUntilSettled(url, app: app, lastSize: size, tries: tries + 1)
+                self.waitUntilSettled(url, app: app, lastSize: size, tries: tries + 1, stableFor: stable)
             }
+        }
+    }
+
+    /// Reads only the last few bytes. True when the file ends the way a finished file of its
+    /// format must (PNG IEND chunk, JPEG end-of-image, GIF trailer, PDF %%EOF). Formats
+    /// without such a marker return false and fall back to the size check.
+    static func hasCompleteEnding(_ url: URL, size: Int64) -> Bool {
+        let ext = normExt(url.pathExtension)
+        let tailLen: Int64
+        switch ext {
+        case "png": tailLen = 12
+        case "jpg": tailLen = 2
+        case "gif": tailLen = 1
+        case "pdf": tailLen = 1024
+        default: return false
+        }
+        guard size >= tailLen, let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        guard (try? h.seek(toOffset: UInt64(size - tailLen))) != nil,
+              let tail = try? h.read(upToCount: Int(tailLen)), tail.count == Int(tailLen) else { return false }
+        switch ext {
+        case "png": return tail == Data([0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82])
+        case "jpg": return tail == Data([0xFF, 0xD9])
+        case "gif": return tail == Data([0x3B])
+        default:    return tail.range(of: Data("%%EOF".utf8)) != nil
         }
     }
 }

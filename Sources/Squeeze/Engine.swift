@@ -200,15 +200,16 @@ final class Engine {
     // MARK: - Public API (main thread)
 
     @discardableResult
+    /// `urgent`: found automatically but awaited right away (screenshots), so it skips low-impact mode.
     func optimise(_ url: URL, options: Options = Options(), source: Source,
-                  post: PostActions? = nil, batch: UUID? = nil) -> UUID? {
+                  post: PostActions? = nil, batch: UUID? = nil, urgent: Bool = false) -> UUID? {
         guard let kind = MediaKind.of(url) else { return nil }
         var item = Item(id: UUID(), original: url, output: url, kind: kind, source: source,
                         options: options.sanitised(for: kind, ext: url.pathExtension))
         item.post = post
         item.batch = batch
         item.oldSize = fileSize(url)
-        submit(item, input: url, previousOutput: nil, background: source == .watcher)
+        submit(item, input: url, previousOutput: nil, background: source == .watcher && !urgent)
         return item.id
     }
 

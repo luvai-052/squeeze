@@ -65,10 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let shot = kind == .image && Screenshots.isScreenshot(url)
         if let rule = RulesStore.shared.first(matching: url, kind: kind, folder: parent, screenshot: shot) {
             let (o, p) = rule.plan(app: app)
-            Engine.shared.optimise(url, options: o, source: .watcher, post: p)
+            Engine.shared.optimise(url, options: o, source: .watcher, post: p, urgent: shot)
         } else if shot && Prefs.d.bool(forKey: K.ssEnabled) && parent == FolderWatcher.canonical(Screenshots.folder) {
             let (o, p) = Screenshots.plan(for: url, app: app)
-            Engine.shared.optimise(url, options: o, source: .watcher, post: p)
+            Engine.shared.optimise(url, options: o, source: .watcher, post: p, urgent: true)
         } else if plainWatch.contains("\(parent)|\(kind)") {
             Engine.shared.optimise(url, source: .watcher)
         }

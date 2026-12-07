@@ -78,6 +78,16 @@ struct ScreenshotsPane: View {
                 SwitchRow(title: "Handle new screenshots",
                           subtitle: "Saved to \((Screenshots.folder as NSString).abbreviatingWithTildeInPath)",
                           symbol: "camera.viewfinder", color: .teal, isOn: $enabled)
+                if enabled && Screenshots.floatingThumbnail {
+                    RowDivider()
+                    Row(title: "Screenshots reach Squeeze about 5 s late",
+                        subtitle: "macOS only saves the file once the floating preview slides away. Turn off Show Floating Thumbnail in the Screenshot app's Options.",
+                        symbol: "clock.badge.exclamationmark", color: .yellow) {
+                        Button("Open Screenshot") {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Screenshot.app"))
+                        }
+                    }
+                }
             }
 
             Card(title: "Name") {
