@@ -225,9 +225,9 @@ struct ResultCard: View {
 
     /// Savings on the preview, so the text below stays one short line
     @ViewBuilder private var badge: some View {
-        if item.status == .done && item.options.removeBackground {
-            // a cutout is a new file, so a size change against the photo means little
-            Text("No background")
+        if item.status == .done && (item.options.removeBackground || item.options.removePassword) {
+            // a cutout / unlocked copy is a new file, so a size change against the original means little
+            Text(item.options.removePassword ? "Unlocked" : "No background")
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
@@ -345,6 +345,10 @@ struct ActionBar: View {
             icon("doc.on.doc", "Copy file") { Clipboard.write(item.output) }
             icon("folder", "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.output]) }
             Menu {
+                if item.kind == .pdf && !item.options.removePassword && item.status != .working {
+                    Button("Remove password…") { PDFUnlocker.prompt([item.output]) }
+                    Divider()
+                }
                 if item.kind == .image && !item.options.removeBackground {
                     Button("Remove background") { redo { $0.removeBackground = true } }
                     Divider()
@@ -472,8 +476,10 @@ final class DropModel: ObservableObject {
             more = (exts.isSubset(of: ["mp4"]) ? [] : [toMP4]) + [toGIF] + others
         } else if !hasFolder && kinds == [.pdf] {
             heading = "Drop \(noun("PDF"))"
-            primary = [optimise, aggressive, discord] + others.prefix(2)
-            more = Array(others.dropFirst(2))
+            let unlock = DropAction(title: "Unlock", caption: "Keeps original", symbol: "lock.open",
+                                    options: { var o = Options(); o.removePassword = true; return o }())
+            primary = [optimise, aggressive, unlock, discord] + others.prefix(1)
+            more = Array(others.dropFirst(1))
         } else {
             heading = hasFolder ? (count == 1 ? "Drop folder" : "Drop \(count) items") : "Drop \(noun("file"))"
             primary = [optimise, aggressive, half2, discord, fits[2]]

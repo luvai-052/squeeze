@@ -1,13 +1,17 @@
 import AppKit
 
 enum CLI {
-    static let commands: Set<String> = ["optimise", "optimize", "help", "--help", "-h"]
+    static let commands: Set<String> = ["optimise", "optimize", "unlock", "help", "--help", "-h"]
 
     static let usage = """
     Squeeze – optimise images, videos and PDFs
 
     USAGE
       squeeze optimise <files or folders…> [options]
+      squeeze unlock <file.pdf…>    save a copy of each PDF without its password,
+                                    next to it as name-unlocked.pdf. Asks for the
+                                    password without showing it; when piped, reads
+                                    one password per line from stdin.
 
     OPTIONS
       -a, --aggressive        stronger lossy compression
@@ -28,6 +32,7 @@ enum CLI {
     """
 
     static func main(_ args: [String]) -> Int32 {
+        if args.first == "unlock" { return unlock(Array(args.dropFirst())) }
         guard let cmd = args.first, cmd.hasPrefix("optim") else { print(usage); return 0 }
         var o = Options()
         var files: [String] = []
@@ -100,6 +105,41 @@ enum CLI {
         }
         if urls.count > 1 { print("\n\(urls.count) files, saved \(formatBytes(max(0, saved)))") }
         if copy, let last { Clipboard.write(last) }
+        return failures == 0 ? 0 : 1
+    }
+
+    /// Everything stays on this Mac. The password is read without echo (or from a pipe),
+    /// never from the command line, so it isn't kept in shell history or the process list.
+    static func unlock(_ files: [String]) -> Int32 {
+        guard !files.isEmpty, !files.contains(where: { $0.hasPrefix("-") }) else { print(usage); return 2 }
+        Tools.refresh()
+        let tty = isatty(0) != 0
+        var failures = 0
+        for f in files {
+            let url = URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL
+            switch PDFUnlocker.protection(of: url) {
+            case nil: print("fail  \(f): can't read this PDF"); failures += 1; continue
+            case .some(.none): print("same  \(f): has no password"); continue
+            default: break
+            }
+            let password: String?
+            if tty { password = getpass("Password for \(url.lastPathComponent): ").map { String(cString: $0) } }
+            else { password = readLine(strippingNewline: true) }
+            guard let password else { print("fail  \(f): no password given"); failures += 1; continue }
+            var it: Item!
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInitiated).async {
+                var o = Options(); o.removePassword = true
+                it = Engine.shared.runSync(url, options: o, makeBackup: false, password: password)
+                done.signal()
+            }
+            done.wait()
+            switch it.status {
+            case .done: print("done  \(it.output.path)")
+            case .failed(let m): print("fail  \(f): \(m)"); failures += 1
+            default: print("fail  \(f)"); failures += 1
+            }
+        }
         return failures == 0 ? 0 : 1
     }
 }

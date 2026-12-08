@@ -43,7 +43,7 @@ enum Tools {
     /// `progress` turns a line of the tool's stdout into a 0…1 fraction for the running job.
     @discardableResult
     static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 3 * 3600,
-                    progress: ((Substring) -> Double?)? = nil) throws -> Result {
+                    progress: ((Substring) -> Double?)? = nil, stdin: Data? = nil) throws -> Result {
         try JobProgress.check()
         let fm = FileManager.default
         let p = Process()
@@ -59,7 +59,8 @@ enum Tools {
         defer { try? fm.removeItem(at: errURL) }
         let errHandle = try FileHandle(forWritingTo: errURL)
         p.standardError = errHandle
-        p.standardInput = FileHandle.nullDevice
+        let input = stdin.map { _ in Pipe() }
+        p.standardInput = input ?? FileHandle.nullDevice
         var pipe: Pipe?
         if let progress, let reporter = JobProgress.current {
             // The tool writes a few short lines a second; we read them as they arrive
@@ -85,6 +86,11 @@ enum Tools {
         let sem = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in sem.signal() }
         try p.run()
+        if let input, let stdin {
+            // small (an argument file), so it fits the pipe buffer without blocking
+            try? input.fileHandleForWriting.write(contentsOf: stdin)
+            try? input.fileHandleForWriting.close()
+        }
         let job = JobProgress.current
         if let job, !job.attach(p) { p.terminate() }
         defer { job?.detach() }

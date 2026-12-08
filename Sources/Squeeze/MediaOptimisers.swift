@@ -138,6 +138,9 @@ enum VideoOptimiser {
 /// recompression – the same engine as Preview's "Reduce File Size".
 enum PDFOptimiser {
     static func run(_ input: URL, _ o: Options, _ work: URL) throws -> URL {
+        if PDFUnlocker.protection(of: input) == .openPassword {
+            throw OptError("Password protected · ⋯ → Remove password")
+        }
         var src = input
         if let c = o.crop { src = try crop(input, c, work) }
         let out = work.appendingPathComponent("out.pdf")

@@ -103,6 +103,14 @@ xychart-beta
 
 ## What's new
 
+### 1.4.4 – remove PDF passwords, AirDrop fix
+
+- **Remove a PDF's password, on your Mac.** Drop a PDF on *Unlock* in the drop zone, pick *Remove password…* from a PDF card's ⋯ menu, or choose *Remove PDF password…* in the menu bar. Type the password and Squeeze saves a copy without it next to the original (`statement-unlocked.pdf`). The original is never changed. Nothing is uploaded, and the password is never saved, logged or put on a command line.
+- A wrong password is caught right away and you can try again. A PDF that opens freely but blocks printing or copying needs its owner password to lift those limits.
+- Links, notes, form fields, bookmarks and the title are kept, and pages look the same. With Ghostscript installed the copy stays about the size of the original.
+- `squeeze unlock statement.pdf` asks for the password without showing it. Piped in, it reads one password per line. `squeeze://remove-password?path=…` opens the password prompt (the password can't be passed in the link).
+- **Fixed: AirDropped photos were compressed twice.** AirDrop rewrites a file just after it lands, which Squeeze took for a second new file. Squeeze now ignores a file it is already working on, and a queued job skips a file that has already been compressed.
+
 ### 1.4.3 – security fixes
 
 - **Links ask before changing files.** Any web page or app can open a `squeeze://` link, so `squeeze://optimise?path=…` now asks first and shows which files and what it will do. Tick *Always allow links* once if you use Squeeze from Shortcuts.
@@ -168,8 +176,8 @@ All four run on the existing event-driven watchers, so idle cost is unchanged (r
 |---|---|
 | **Clipboard** | Copied images (screenshots, "Copy Image") are optimised before you paste. |
 | **Folder watching** | New images, videos and PDFs in the folders you choose. Defaults are Desktop and Downloads, with per-type size limits. |
-| **Drop zone** | Drag any file or folder and a panel appears with Optimise, Aggressive, Downscale, Remove background, Remove audio, To JPEG/HEIC/MP4/GIF and Fit under Discord/WhatsApp/Email. |
-| **Result cards** | Live progress with time left, and a cancel button that stops the job and keeps the original untouched. Then before → after size, drag the file out, Restore, Remove background, Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
+| **Drop zone** | Drag any file or folder and a panel appears with Optimise, Aggressive, Downscale, Remove background, Unlock (PDF password), Remove audio, To JPEG/HEIC/MP4/GIF and Fit under Discord/WhatsApp/Email. |
+| **Result cards** | Live progress with time left, and a cancel button that stops the job and keeps the original untouched. Then before → after size, drag the file out, Restore, Remove background, Remove password (PDFs), Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
 | **Images** | PNG (smart palette or lossless), JPEG, HEIC, AVIF, GIF, TIFF and WebP. Convert, downscale, crop and strip metadata. |
 | **Videos** | HEVC or H.264 on the hardware encoder. Downscale, crop, cap FPS, speed up, remove audio, or convert to MP4/MOV/GIF. |
 | **PDFs** | Three levels: print 300 dpi, balanced 150 dpi, or smallest 72 dpi. Crop pages to an aspect ratio. |
@@ -177,7 +185,7 @@ All four run on the existing event-driven watchers, so idle cost is unchanged (r
 | **Pause** | From the menu bar: for 1, 8 or 24 hours, or until you resume. Watchers fully stop while paused. |
 | **Shortcuts** | ⌃⇧C clipboard · ⌃⇧A aggressive · ⌃⇧D downscale · ⌃⇧R restore last · ⌃⇧P pause |
 | **Finder** | Right-click files or folders → Quick Actions → Optimise with Squeeze |
-| **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, `--remove-bg`, or a whole folder: `squeeze optimise ~/Pictures` |
+| **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, `--remove-bg`, or a whole folder: `squeeze optimise ~/Pictures`. `squeeze unlock file.pdf` removes a PDF's password |
 | **Automation** | `squeeze://optimise?path=…&target=10MB` (asks before changing files unless you allow links), `squeeze://clipboard`, `squeeze://cancel` (stop all jobs), `squeeze://pause` (or `?hours=8`) and `squeeze://resume`, usable from the Shortcuts app |
 
 Squeeze works out of the box with macOS's built-in encoders and ffmpeg. These optional tools make files smaller:

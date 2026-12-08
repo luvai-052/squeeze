@@ -60,7 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A new file landed in a watched folder: rules first, then the screenshot workflow,
     /// then plain optimisation if that folder is watched for this kind of file.
     private func handleArrival(_ url: URL, app: String?) {
-        guard let kind = MediaKind.of(url), AppDelegate.autoAllowed(url) else { return }
+        guard let kind = MediaKind.of(url), AppDelegate.autoAllowed(url),
+              !Engine.shared.isActive(url) else { return }
         let parent = FolderWatcher.canonical(url.deletingLastPathComponent().path)
         let shot = kind == .image && Screenshots.isScreenshot(url)
         if let rule = RulesStore.shared.first(matching: url, kind: kind, folder: parent, screenshot: shot) {
@@ -277,6 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Optimise files…", #selector(menuOpenFiles))
         add(menu, "Optimise files aggressively…", #selector(menuOpenFilesAggressive))
         add(menu, "Optimise a whole folder…", #selector(menuOpenFolder))
+        add(menu, "Remove PDF password…", #selector(menuRemovePassword))
         if let b = Batches.shared.active, !b.isDone {
             let i = NSMenuItem(title: "Bulk: \(b.finished) of \(b.total) done – Stop", action: #selector(menuStopBatch), keyEquivalent: "")
             i.target = self
@@ -340,6 +342,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func menuOpenFiles() { pickFiles(Options()) }
     @objc private func menuOpenFilesAggressive() { pickFiles(Options(aggressive: true)) }
     @objc private func menuOpenFolder() { pickFolder(Options()) }
+    @objc private func menuRemovePassword() {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.allowedContentTypes = [.pdf]
+        p.message = "Choose PDFs to save without their password"
+        NSApp.activate()
+        guard p.runModal() == .OK else { return }
+        PDFUnlocker.prompt(p.urls)
+    }
     @objc private func menuStopBatch() { Batches.shared.cancel() }
     @objc private func menuFitClipboard(_ sender: NSMenuItem) {
         guard let b = sender.representedObject as? Int64 else { return }
@@ -361,6 +372,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Few files → result cards; folders or many files → bulk mode with one progress panel.
     static func route(_ urls: [URL], _ o: Options) {
+        // needs a password from the user first, and never goes through bulk mode
+        if o.removePassword { PDFUnlocker.prompt(urls); return }
         let dirs = urls.filter(\.isDirectoryOnDisk)
         let files = urls.filter { !$0.isDirectoryOnDisk && MediaKind.of($0) != nil }
         if !dirs.isEmpty || files.count > 5 {
@@ -489,6 +502,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     HUD.shared.snapshot(to: dir + "/hud.png")
                 }
             }
+        case "remove-password":   // squeeze://remove-password?path=/a.pdf asks for its password (never taken from the link)
+            let paths = q.filter { $0.name == "path" }.compactMap(\.value)
+                .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            DispatchQueue.main.async { PDFUnlocker.prompt(paths) }
         case "cancel":   // squeeze://cancel stops every queued and running job, leaving the files as they were
             for it in Engine.shared.recent where it.status == .working { Engine.shared.cancel(it.id) }
         case "remove-bg":   // squeeze://remove-bg cuts out the newest finished image card (same as its menu item)

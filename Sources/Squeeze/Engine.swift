@@ -65,10 +65,13 @@ struct Options: Hashable {
     var skipOptimise = false          // rules that only rename / move
     /// Cut the subject out (images): saved as a new transparent file next to the original
     var removeBackground = false
+    /// Save a copy of a PDF without its password (PDFUnlocker). The password itself never
+    /// goes in here: Engine holds it for the one job.
+    var removePassword = false
 
     /// A transform is kept even when the file gets bigger (the user asked for it).
     var isTransform: Bool {
-        downscale != nil || convert != nil || crop != nil || removeAudio || speed != nil || maxFPS != nil || removeBackground
+        downscale != nil || convert != nil || crop != nil || removeAudio || speed != nil || maxFPS != nil || removeBackground || removePassword
     }
 
     static let imageTargets = ["jpg", "png", "heic", "avif", "gif", "webp", "tiff"]
@@ -86,6 +89,11 @@ struct Options: Hashable {
         }
         if kind != .video { o.removeAudio = false; o.speed = nil; o.maxFPS = nil }
         if kind != .image { o.removeBackground = false }
+        if kind != .pdf { o.removePassword = false }
+        if o.removePassword {
+            // only the password goes: nothing else is changed in the same pass
+            o = Options(); o.removePassword = true
+        }
         if o.removeBackground {
             // a cutout needs transparency: PNG (works everywhere) unless another
             // transparent format was picked explicitly
@@ -171,6 +179,8 @@ final class Engine {
     /// Queued and running jobs, so they can be cancelled. Touched from worker threads.
     private var jobs: [UUID: JobProgress] = [:]
     private let jobsLock = NSLock()
+    /// Passwords for queued "remove password" jobs, taken (and dropped) when the job runs.
+    private var passwords: [UUID: String] = [:]
 
     private init() {
         let fm = FileManager.default
@@ -195,6 +205,15 @@ final class Engine {
     }
 
     var recent: [Item] { order.compactMap { items[$0] } }
+
+    /// True while a job is queued or running on this path (as its original or its output).
+    /// AirDrop and some downloaders rewrite a file just after it lands; that second event
+    /// must not start a second job on the same file.
+    func isActive(_ url: URL) -> Bool {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        return items.values.contains { $0.status == .working &&
+            ($0.original.standardizedFileURL.path == path || $0.output.standardizedFileURL.path == path) }
+    }
     var isBusy: Bool { imageQueue.operationCount + heavyQueue.operationCount > 0 }
 
     // MARK: - Public API (main thread)
@@ -216,9 +235,33 @@ final class Engine {
         return item.id
     }
 
+    /// Saves a copy of a PDF without its password, next to the original.
+    @discardableResult
+    func removePassword(_ url: URL, password: String) -> UUID? {
+        let url = url.resolvingSymlinksInPath()
+        guard MediaKind.of(url) == .pdf else { return nil }
+        var o = Options(); o.removePassword = true
+        var item = Item(id: UUID(), original: url, output: url, kind: .pdf, source: .manual, options: o)
+        item.oldSize = fileSize(url)
+        jobsLock.lock(); passwords[item.id] = password; jobsLock.unlock()
+        submit(item, input: url, previousOutput: nil, background: false)
+        return item.id
+    }
+
+    private func takePassword(_ id: UUID) -> String? {
+        jobsLock.lock(); defer { jobsLock.unlock() }
+        return passwords.removeValue(forKey: id)
+    }
+
     /// Re-run with different options, always starting from the original bytes (backup).
     func reprocess(_ id: UUID, options: Options) {
         guard var item = items[id] else { return }
+        if item.options.removePassword {
+            // the unlocked copy is now the file being worked on; the locked one is never touched
+            guard item.status == .done else { return }
+            item.original = item.output
+            item.options.removePassword = false
+        }
         let input = item.backup.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? item.output
         item.options = options.sanitised(for: item.kind, ext: item.original.pathExtension)
         item.status = .working
@@ -261,12 +304,14 @@ final class Engine {
 
     // MARK: - Sync API (CLI)
 
-    func runSync(_ url: URL, options: Options, makeBackup: Bool) -> Item {
+    func runSync(_ url: URL, options: Options, makeBackup: Bool, password: String? = nil) -> Item {
         let url = url.resolvingSymlinksInPath()
         let kind = MediaKind.of(url) ?? .image
         var it = Item(id: UUID(), original: url, output: url, kind: kind, source: .manual,
                       options: options.sanitised(for: kind, ext: url.pathExtension))
+        if let password { jobsLock.lock(); passwords[it.id] = password; jobsLock.unlock() }
         execute(&it, input: url, previousOutput: nil, makeBackup: makeBackup)
+        _ = takePassword(it.id)
         return it
     }
 
@@ -291,7 +336,8 @@ final class Engine {
         job.background = background
         jobsLock.lock(); jobs[id] = job; jobsLock.unlock()
         let op = BlockOperation { [self] in
-            defer { jobsLock.lock(); if jobs[id] === job { jobs[id] = nil }; jobsLock.unlock() }
+            // a password is dropped however the job ends (done, failed, cancelled while queued)
+            defer { jobsLock.lock(); if jobs[id] === job { jobs[id] = nil }; passwords[id] = nil; jobsLock.unlock() }
             // cancelled while waiting: its card already says so
             if job.isCancelled { return }
             var it = item
@@ -343,7 +389,11 @@ final class Engine {
         let inSize = fileSize(input)
         it.oldSize = inSize
         if it.options.skipOptimise { throw Unchanged() }
-        if it.backup == nil && makeBackup { it.backup = try? backup(input) }
+        // A watcher job queued before an earlier job on the same file finished would
+        // otherwise squeeze Squeeze's own output a second time.
+        if it.source == .watcher, previousOutput == nil, Marker.isSet(input) { throw Unchanged() }
+        // the original isn't replaced when unlocking, so it needs no backup
+        if it.backup == nil && makeBackup && !it.options.removePassword { it.backup = try? backup(input) }
 
         let work = tmpRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -351,7 +401,10 @@ final class Engine {
 
         var produced: URL
         let target = it.options.targetBytes
-        if let t = target, it.kind != .image, inSize > t {
+        if it.options.removePassword {
+            guard let pw = takePassword(it.id) else { throw OptError("Password needed") }
+            produced = try PDFUnlocker.run(input, password: pw, work)
+        } else if let t = target, it.kind != .image, inSize > t {
             // Videos and PDFs aim straight at a computed bitrate / resolution –
             // a normal pass first would waste a full (slow) encode
             produced = try SizeTarget.fit(it.kind, input, it.options, work, t)
@@ -385,9 +438,9 @@ final class Engine {
         var dest: URL
         if let prev = previousOutput, prev != it.original, normExt(prev.pathExtension) == normExt(produced.pathExtension) {
             dest = prev   // re-running a converted / renamed / moved result: replace it where it is
-        } else if it.options.removeBackground {
-            // never replace the photo itself: the cutout is a new file beside it
-            let name = it.original.deletingPathExtension().lastPathComponent + "-no-bg"
+        } else if it.options.removeBackground || it.options.removePassword {
+            // never replace the original: the cutout / unlocked copy is a new file beside it
+            let name = it.original.deletingPathExtension().lastPathComponent + (it.options.removePassword ? "-unlocked" : "-no-bg")
             dest = Engine.unique(it.original.deletingLastPathComponent().appendingPathComponent(name)
                 .appendingPathExtension(produced.pathExtension))
         } else if sameExt {
@@ -416,7 +469,7 @@ final class Engine {
         it.output = dest
         it.newSize = fileSize(dest)
         it.status = .done
-        if !it.options.removeBackground { Prefs.addSaved(it.oldSize - it.newSize) }
+        if !it.options.removeBackground && !it.options.removePassword { Prefs.addSaved(it.oldSize - it.newSize) }
     }
 
     /// Rename / move / file into monthly folders after the job (rules + screenshots).
