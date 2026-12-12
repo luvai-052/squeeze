@@ -46,7 +46,27 @@ enum SizeTarget {
         case .image: return try image(input, o, work, target)
         case .video: return try video(input, o, work, target)
         case .pdf: return try pdf(input, o, work, target)
+        case .audio: return try audio(input, o, work, target)
         }
+    }
+
+    /// Audio size is just bitrate × duration: one encode, aimed with a little headroom.
+    static func audio(_ input: URL, _ o: Options, _ work: URL, _ target: Int64) throws -> URL {
+        let d = AudioOptimiser.info(input).duration
+        guard d > 0 else { throw OptError("Can't read audio length") }
+        var opts = o
+        opts.targetBytes = nil
+        var kbps = Double(target) * 8 * 0.94 / d / 1000
+        var out: URL!
+        // tags, cover art and container overhead come on top: re-aim if it landed over
+        for _ in 0..<3 {
+            opts.audioBitrateK = max(24, Int(kbps))
+            out = try AudioOptimiser.run(input, opts, work)
+            let size = fileSize(out)
+            if size <= target || opts.audioBitrateK == 24 { break }
+            kbps *= Double(target) / Double(size) * 0.97
+        }
+        return out
     }
 
     static func image(_ input: URL, _ o: Options, _ work: URL, _ target: Int64) throws -> URL {

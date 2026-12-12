@@ -4,13 +4,14 @@ import os
 let log = Logger(subsystem: "local.squeeze", category: "engine")
 
 enum MediaKind: String {
-    case image, video, pdf
+    case image, video, pdf, audio
 
     static func of(_ url: URL) -> MediaKind? {
         switch url.pathExtension.lowercased() {
         case "png", "jpg", "jpeg", "jpe", "gif", "heic", "heif", "avif", "webp", "tif", "tiff", "bmp": return .image
         case "mov", "mp4", "m4v", "mkv", "webm", "avi": return .video
         case "pdf": return .pdf
+        case "mp3", "m4a", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac": return .audio
         default: return nil
         }
     }
@@ -62,6 +63,7 @@ struct Options: Hashable {
     var videoBitrateK: Int? = nil     // constant-bitrate video instead of constant quality
     var maxHeight: Int? = nil         // cap video height (keeps aspect)
     var pdfDPI: Int? = nil            // overrides the PDF image resolution
+    var audioBitrateK: Int? = nil     // fixed audio bitrate (size targets); skips the "worth it" checks
     var skipOptimise = false          // rules that only rename / move
     /// Cut the subject out (images): saved as a new transparent file next to the original
     var removeBackground = false
@@ -84,7 +86,7 @@ struct Options: Hashable {
             switch kind {
             case .image: o.convert = Self.imageTargets.contains(n) && n != normExt(ext) ? n : nil
             case .video: o.convert = Self.videoTargets.contains(n) ? n : nil
-            case .pdf: o.convert = nil
+            case .pdf, .audio: o.convert = nil
             }
         }
         if kind != .video { o.removeAudio = false; o.speed = nil; o.maxFPS = nil }
@@ -102,7 +104,8 @@ struct Options: Hashable {
                 if !BackgroundRemover.alphaFormats.contains(c) || (c == "webp" && Tools.cwebp == nil) { o.convert = png }
             } else { o.convert = png }
         }
-        if kind == .pdf { o.downscale = nil }
+        if kind == .pdf || kind == .audio { o.downscale = nil }
+        if kind == .audio { o.crop = nil }
         if let d = o.downscale, !(d > 0 && d < 1) { o.downscale = nil }
         return o
     }
@@ -376,6 +379,8 @@ final class Engine {
         } catch is Unchanged {
             it.status = .unchanged
             if it.newSize == 0 { it.newSize = it.oldSize }
+            // the file was never replaced, so this run's backup would only take up space
+            if previousOutput == nil, let b = it.backup { try? FileManager.default.removeItem(at: b); it.backup = nil }
         } catch {
             let path = it.original.path, msg = error.localizedDescription
             log.error("\(path, privacy: .public): \(msg, privacy: .public)")
@@ -392,11 +397,16 @@ final class Engine {
         // A watcher job queued before an earlier job on the same file finished would
         // otherwise squeeze Squeeze's own output a second time.
         if it.source == .watcher, previousOutput == nil, Marker.isSet(input) { throw Unchanged() }
-        if it.kind == .video, !VideoOptimiser.info(input).hasVideo {
-            // WhatsApp and voice recorders save audio as .mp4/.m4v with no picture in it.
-            // There is no video to compress: skip quietly when found automatically.
-            if it.source == .watcher { throw Unchanged() }
-            throw OptError("Audio only · no video to compress")
+        // WhatsApp and voice recorders save audio as .mp4/.m4v with no picture in it:
+        // those go through the audio path, keeping their extension.
+        var audioOnly = false
+        if it.kind == .video {
+            let vi = VideoOptimiser.info(input)
+            if !vi.hasVideo {
+                guard vi.hasAudio else { throw OptError("No video or audio found") }
+                guard !it.options.isTransform else { throw OptError("Audio only · no video to change") }
+                audioOnly = true
+            }
         }
         // the original isn't replaced when unlocking, so it needs no backup
         if it.backup == nil && makeBackup && !it.options.removePassword { it.backup = try? backup(input) }
@@ -410,15 +420,17 @@ final class Engine {
         if it.options.removePassword {
             guard let pw = takePassword(it.id) else { throw OptError("Password needed") }
             produced = try PDFUnlocker.run(input, password: pw, work)
-        } else if let t = target, it.kind != .image, inSize > t {
+        } else if let t = target, it.kind != .image, inSize > t, !audioOnly {
             // Videos and PDFs aim straight at a computed bitrate / resolution –
             // a normal pass first would waste a full (slow) encode
             produced = try SizeTarget.fit(it.kind, input, it.options, work, t)
         } else {
             switch it.kind {
             case .image: produced = try ImageOptimiser.run(input, it.options, work)
-            case .video: produced = try VideoOptimiser.run(input, it.options, work)
+            case .video: produced = try (audioOnly ? AudioOptimiser.run(input, it.options, work)
+                                                   : VideoOptimiser.run(input, it.options, work))
             case .pdf: produced = try PDFOptimiser.run(input, it.options, work)
+            case .audio: produced = try AudioOptimiser.run(input, it.options, work)
             }
             if let t = target, fileSize(produced) > t {
                 produced = try SizeTarget.fit(it.kind, input, it.options, work, t)
@@ -472,6 +484,11 @@ final class Engine {
             try? fm.setAttributes(keep, ofItemAtPath: dest.path)
         }
         Marker.set(dest)
+        // WAV/AIFF/FLAC → .m4a is a replacement, not a copy: keeping both would cost space,
+        // not save it. The original goes to the Trash (and Backups); Restore brings it back.
+        if it.kind == .audio, previousOutput == nil, dest != it.original, fm.fileExists(atPath: it.original.path) {
+            try? fm.trashItem(at: it.original, resultingItemURL: nil)
+        }
         it.output = dest
         it.newSize = fileSize(dest)
         it.status = .done

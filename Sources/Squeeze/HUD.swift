@@ -264,7 +264,7 @@ struct ResultCard: View {
     }
 
     private var icon: String {
-        switch item.kind { case .image: "photo"; case .video: "film"; case .pdf: "doc.richtext" }
+        switch item.kind { case .image: "photo"; case .video: "film"; case .pdf: "doc.richtext"; case .audio: "waveform" }
     }
 
     @ViewBuilder private var statusLine: some View {
@@ -350,7 +350,7 @@ struct ActionBar: View {
             if item.backup != nil && item.status != .restored {
                 icon("arrow.uturn.backward", "Restore original") { Engine.shared.restore(item.id) }
             }
-            if item.kind != .pdf {
+            if item.kind == .image || item.kind == .video {
                 Menu {
                     ForEach([0.9, 0.75, 0.5, 0.33, 0.25], id: \.self) { f in
                         Button("\(Int(f * 100))%") { redo { $0.downscale = f } }
@@ -373,7 +373,7 @@ struct ActionBar: View {
                     Button("Remove background") { redo { $0.removeBackground = true } }
                     Divider()
                 }
-                if item.kind != .pdf {
+                if item.kind == .image || item.kind == .video {
                     Menu("Convert to") {
                         ForEach(item.kind == .image ? Options.imageTargets : Options.videoTargets, id: \.self) { ext in
                             if ext != "webp" || Tools.cwebp != nil {
@@ -387,9 +387,11 @@ struct ActionBar: View {
                     ForEach(TargetPreset.all) { t in Button(t.label) { redo { $0.targetBytes = t.bytes } } }
                     if item.options.targetBytes != nil { Divider(); Button("No size limit") { redo { $0.targetBytes = nil } } }
                 }
-                Menu("Crop to") {
-                    ForEach(CropSpec.presets, id: \.self) { c in Button(c.label) { redo { $0.crop = c } } }
-                    if item.options.crop != nil { Divider(); Button("No crop") { redo { $0.crop = nil } } }
+                if item.kind != .audio {
+                    Menu("Crop to") {
+                        ForEach(CropSpec.presets, id: \.self) { c in Button(c.label) { redo { $0.crop = c } } }
+                        if item.options.crop != nil { Divider(); Button("No crop") { redo { $0.crop = nil } } }
+                    }
                 }
                 if item.kind == .video {
                     Divider()
@@ -500,6 +502,10 @@ final class DropModel: ObservableObject {
                                     options: { var o = Options(); o.removePassword = true; return o }())
             primary = [optimise, aggressive, unlock, discord] + others.prefix(1)
             more = Array(others.dropFirst(1))
+        } else if !hasFolder && kinds == [.audio] {
+            heading = count == 1 ? "Drop 1 audio file" : "Drop \(count) audio files"
+            primary = [optimise, aggressive, discord] + others.prefix(3)
+            more = Array(others.dropFirst(3))
         } else {
             heading = hasFolder ? (count == 1 ? "Drop folder" : "Drop \(count) items") : "Drop \(noun("file"))"
             primary = [optimise, aggressive, half2, discord, fits[2]]

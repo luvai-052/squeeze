@@ -4,7 +4,7 @@ enum CLI {
     static let commands: Set<String> = ["optimise", "optimize", "unlock", "help", "--help", "-h"]
 
     static let usage = """
-    Squeeze – optimise images, videos and PDFs
+    Squeeze – optimise images, videos, audio and PDFs
 
     USAGE
       squeeze optimise <files or folders…> [options]
@@ -28,6 +28,7 @@ enum CLI {
           --no-backup         don't keep a backup of the original
 
     Files are optimised in place; conversions are written next to the original.
+    Audio is only re-encoded when it's worth it; WAV, AIFF and FLAC become M4A.
     Folders are processed recursively (files Squeeze already optimised are skipped).
     """
 

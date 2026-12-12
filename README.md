@@ -103,6 +103,17 @@ xychart-beta
 
 ## What's new
 
+### 1.5 – audio
+
+- **Squeeze now compresses audio, but only when it's worth it.**
+  - WAV, AIFF, FLAC and Apple Lossless become AAC in an `.m4a`, typically 7–10× smaller with no audible difference. The original goes to the Trash and Backups, so Restore brings it back. You can turn this off in Settings → Audio.
+  - MP3 and AAC files are re-encoded only when their bitrate is well above what they need (for example a 320 kbps MP3 or a 256 kbps AAC). Files that are already lean, like 128 kbps MP3s and HE-AAC, are left alone. A re-encode is only kept if it's at least 15% smaller.
+  - Audio-only `.mp4` files (WhatsApp audio) go through the same rules and keep their extension.
+  - Tags and cover art are kept. Encoding uses Apple's AAC encoder.
+- Settings → Audio: *Standard* (music 128 kbps, voice 64 kbps) or *Smaller* (96 / 48 kbps). Settings → Automatic → Audio picks the watched folders (Desktop and Downloads by default).
+- Drop zone and result cards work for audio, including *Fit under* Discord, WhatsApp and Email.
+- Files Squeeze leaves unchanged no longer keep a backup copy.
+
 ### 1.4.5 – card delay, audio-only files
 
 - **Cards appear a moment after a file is saved.** Settings → General → *Appear after* sets the wait: 0.5, 1 (default), 2, 3, 4 or 5 seconds. It applies to screenshots, downloads and watched folders. Compression still starts at once, and files you drop show their card straight away.

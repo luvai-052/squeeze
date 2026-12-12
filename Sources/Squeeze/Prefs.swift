@@ -21,6 +21,11 @@ enum K {
     static let imageFolders = "imageFolders"
     static let watchVideos = "watchVideos"
     static let videoFolders = "videoFolders"
+    static let watchAudio = "watchAudio"
+    static let audioFolders = "audioFolders"
+    static let maxAudioMB = "maxAudioMB"
+    static let audioQuality = "audioQuality"
+    static let audioConvertLossless = "audioConvertLossless"
     static let watchPDFs = "watchPDFs"
     static let pdfFolders = "pdfFolders"
 
@@ -83,6 +88,11 @@ enum Prefs {
             K.imageFolders: "\(home)/Desktop\n\(home)/Downloads",
             K.watchVideos: true,
             K.videoFolders: "\(home)/Desktop",
+            K.watchAudio: true,
+            K.audioFolders: "\(home)/Desktop\n\(home)/Downloads",
+            K.maxAudioMB: 500,
+            K.audioQuality: "standard",
+            K.audioConvertLossless: true,
             K.watchPDFs: true,
             K.pdfFolders: "\(home)/Downloads",
             K.maxImageMB: 50,
@@ -154,6 +164,8 @@ enum Prefs {
     static var videoRemoveAudio: Bool { d.bool(forKey: K.videoRemoveAudio) }
     static var videoMaxFPS: Int { d.integer(forKey: K.videoMaxFPS) }
     static var pdfLevel: String { d.string(forKey: K.pdfLevel) ?? "ebook" }
+    static var audioQuality: String { d.string(forKey: K.audioQuality) ?? "standard" }
+    static var audioConvertLossless: Bool { d.bool(forKey: K.audioConvertLossless) }
     static var showHUD: Bool { d.bool(forKey: K.showHUD) }
     static var hudSeconds: Double { max(2, d.double(forKey: K.hudSeconds)) }
     /// How long after a file is saved its card appears (files found automatically only)
@@ -175,6 +187,7 @@ enum Prefs {
         case .image: mb = d.integer(forKey: K.maxImageMB)
         case .video: mb = d.integer(forKey: K.maxVideoMB)
         case .pdf: mb = d.integer(forKey: K.maxPDFMB)
+        case .audio: mb = d.integer(forKey: K.maxAudioMB)
         }
         return Int64(max(1, mb)) * 1_000_000
     }

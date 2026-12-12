@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if d.bool(forKey: K.watchImages) { watch += Prefs.folders(K.imageFolders).map { ($0, .image) } }
         if d.bool(forKey: K.watchVideos) { watch += Prefs.folders(K.videoFolders).map { ($0, .video) } }
         if d.bool(forKey: K.watchPDFs) { watch += Prefs.folders(K.pdfFolders).map { ($0, .pdf) } }
+        if d.bool(forKey: K.watchAudio) { watch += Prefs.folders(K.audioFolders).map { ($0, .audio) } }
         plainWatch = Set(watch.map { "\(FolderWatcher.canonical($0.folder))|\($0.kind)" })
         if d.bool(forKey: K.ssEnabled) { watch.append((Screenshots.folder, .image)) }
         watch += RulesStore.shared.watchList
@@ -389,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let p = NSOpenPanel()
         p.allowsMultipleSelection = true
         p.canChooseDirectories = true
-        p.allowedContentTypes = [.image, .movie, .pdf, .folder]
+        p.allowedContentTypes = [.image, .movie, .pdf, .audio, .folder]
         NSApp.activate()
         guard p.runModal() == .OK else { return }
         AppDelegate.route(p.urls, o)

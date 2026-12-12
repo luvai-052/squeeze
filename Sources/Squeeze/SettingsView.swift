@@ -25,7 +25,7 @@ enum Metric {
 }
 
 enum Pane: String, CaseIterable, Identifiable {
-    case overview, general, automatic, screenshots, rules, images, videos, pdfs, battery, shortcuts, tools
+    case overview, general, automatic, screenshots, rules, images, videos, audio, pdfs, battery, shortcuts, tools
     var id: String { rawValue }
 
     var title: String {
@@ -37,6 +37,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .rules: "Rules"
         case .images: "Images"
         case .videos: "Videos"
+        case .audio: "Audio"
         case .pdfs: "PDFs"
         case .battery: "Battery & CPU"
         case .shortcuts: "Shortcuts"
@@ -53,6 +54,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .rules: "When a file like this arrives, do that"
         case .images: "Quality and format options for photos and screenshots"
         case .videos: "Hardware-accelerated video encoding"
+        case .audio: "Smaller music, voice notes and recordings"
         case .pdfs: "How hard to compress documents"
         case .battery: "Keep your Mac cool and your battery full"
         case .shortcuts: "Global keyboard shortcuts – work in any app"
@@ -69,6 +71,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .rules: "arrow.triangle.branch"
         case .images: "photo.fill"
         case .videos: "film.fill"
+        case .audio: "waveform"
         case .pdfs: "doc.richtext.fill"
         case .battery: "battery.75percent"
         case .shortcuts: "command"
@@ -85,6 +88,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .rules: .pink
         case .images: .orange
         case .videos: .purple
+        case .audio: .pink
         case .pdfs: .red
         case .battery: .green
         case .shortcuts: .indigo
@@ -114,7 +118,7 @@ struct SettingsView: View {
                     ForEach([Pane.general, .automatic, .screenshots, .rules, .battery, .shortcuts], id: \.self) { sidebarRow($0) }
                 }
                 Section("Formats") {
-                    ForEach([Pane.images, .videos, .pdfs], id: \.self) { sidebarRow($0) }
+                    ForEach([Pane.images, .videos, .audio, .pdfs], id: \.self) { sidebarRow($0) }
                 }
                 Section {
                     sidebarRow(.tools)
@@ -161,6 +165,7 @@ struct SettingsView: View {
         case .rules: RulesPane()
         case .images: ImagesPane()
         case .videos: VideosPane()
+        case .audio: AudioPane()
         case .pdfs: PDFsPane()
         case .battery: BatteryPane()
         case .shortcuts: ShortcutsPane()
@@ -692,6 +697,8 @@ struct AutomaticPane: View {
     @AppStorage(K.watchImages) var images = true
     @AppStorage(K.watchVideos) var videos = true
     @AppStorage(K.watchPDFs) var pdfs = true
+    @AppStorage(K.watchAudio) var audio = true
+    @AppStorage(K.maxAudioMB) var maxAudio = 500
     @AppStorage(K.maxImageMB) var maxImage = 50
     @AppStorage(K.maxVideoMB) var maxVideo = 1000
     @AppStorage(K.maxPDFMB) var maxPDF = 100
@@ -709,6 +716,8 @@ struct AutomaticPane: View {
                       key: K.imageFolders, maxMB: $maxImage, range: 1...2000, step: 10)
             WatchCard(title: "Videos", symbol: "film.fill", color: .purple, enabled: $videos,
                       key: K.videoFolders, maxMB: $maxVideo, range: 10...20000, step: 100)
+            WatchCard(title: "Audio", symbol: "waveform", color: .pink, enabled: $audio,
+                      key: K.audioFolders, maxMB: $maxAudio, range: 1...5000, step: 10)
             WatchCard(title: "PDFs", symbol: "doc.richtext.fill", color: .red, enabled: $pdfs,
                       key: K.pdfFolders, maxMB: $maxPDF, range: 1...2000, step: 10)
         }
@@ -863,6 +872,30 @@ struct VideosPane: View {
                 }
                 RowDivider()
                 SwitchRow(title: "Remove audio", symbol: "speaker.slash.fill", color: .gray, isOn: $removeAudio)
+            }
+        }
+    }
+}
+
+struct AudioPane: View {
+    @AppStorage(K.audioQuality) var quality = "standard"
+    @AppStorage(K.audioConvertLossless) var convertLossless = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xl) {
+            Card(title: "Quality", plain: true) {
+                HStack(spacing: Space.m) {
+                    OptionCard(title: "Standard", subtitle: "Music 128 kbps, voice 64 kbps. Sounds the same as the original.",
+                               symbol: "music.note", selected: quality == "standard") { quality = "standard" }
+                    OptionCard(title: "Smaller", subtitle: "Music 96 kbps, voice 48 kbps. Fine for podcasts and voice notes.",
+                               symbol: "arrow.down.circle.fill", selected: quality == "small") { quality = "small" }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Card(title: "Files", footer: "Files that are already lean are left alone: an MP3 or AAC is only re-encoded when its bitrate is well above what it needs, and the result must be at least 15% smaller. Tags and cover art are kept.") {
+                SwitchRow(title: "Convert WAV, AIFF and FLAC to M4A",
+                          subtitle: "About 7× smaller. The original goes to the Trash and Backups, so Restore brings it back.",
+                          symbol: "arrow.triangle.2.circlepath", color: .pink, isOn: $convertLossless)
             }
         }
     }
