@@ -5,7 +5,7 @@ import PDFKit
 /// Videos go through ffmpeg using Apple's VideoToolbox *hardware* encoder and decoder,
 /// so the CPU mostly idles while the media engine does the work.
 enum VideoOptimiser {
-    struct Info { var fps: Double = 0; var hasAudio = true; var width = 0; var height = 0; var duration: Double = 0 }
+    struct Info { var hasVideo = false; var fps: Double = 0; var hasAudio = true; var width = 0; var height = 0; var duration: Double = 0 }
 
     static func info(_ url: URL) -> Info {
         let asset = AVURLAsset(url: url)
@@ -13,6 +13,7 @@ enum VideoOptimiser {
         var info = Info()
         Task.detached {
             if let v = try? await asset.loadTracks(withMediaType: .video).first {
+                info.hasVideo = true
                 info.fps = Double((try? await v.load(.nominalFrameRate)) ?? 0)
                 if let s = try? await v.load(.naturalSize) { info.width = Int(abs(s.width)); info.height = Int(abs(s.height)) }
             }

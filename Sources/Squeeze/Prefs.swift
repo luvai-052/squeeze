@@ -42,6 +42,7 @@ enum K {
 
     static let showHUD = "showHUD"
     static let hudSeconds = "hudSeconds"
+    static let cardDelay = "cardDelay"
     static let autoCopy = "autoCopy"
     static let backups = "backups"
     static let backupDays = "backupDays"
@@ -98,6 +99,7 @@ enum Prefs {
             K.pdfLevel: "ebook",
             K.showHUD: true,
             K.hudSeconds: 6.0,
+            K.cardDelay: 1.0,
             K.autoCopy: false,
             K.backups: true,
             K.backupDays: 7,
@@ -154,6 +156,8 @@ enum Prefs {
     static var pdfLevel: String { d.string(forKey: K.pdfLevel) ?? "ebook" }
     static var showHUD: Bool { d.bool(forKey: K.showHUD) }
     static var hudSeconds: Double { max(2, d.double(forKey: K.hudSeconds)) }
+    /// How long after a file is saved its card appears (files found automatically only)
+    static var cardDelay: Double { min(5, max(0.5, d.double(forKey: K.cardDelay))) }
     static var autoCopy: Bool { d.bool(forKey: K.autoCopy) }
     static var backups: Bool { d.bool(forKey: K.backups) }
     static var backupDays: Int { d.integer(forKey: K.backupDays) }

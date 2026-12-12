@@ -103,6 +103,11 @@ xychart-beta
 
 ## What's new
 
+### 1.4.5 – card delay, audio-only files
+
+- **Cards appear a moment after a file is saved.** Settings → General → *Appear after* sets the wait: 0.5, 1 (default), 2, 3, 4 or 5 seconds. It applies to screenshots, downloads and watched folders. Compression still starts at once, and files you drop show their card straight away.
+- **Fixed: WhatsApp audio failed with "Stream map '' matches no streams".** WhatsApp saves voice notes and audio as `.mp4` files with no video in them. Squeeze now leaves files like these alone when it finds them automatically, and says "Audio only" if you drop one.
+
 ### 1.4.4 – remove PDF passwords, AirDrop fix
 
 - **Remove a PDF's password, on your Mac.** Drop a PDF on *Unlock* in the drop zone, pick *Remove password…* from a PDF card's ⋯ menu, or choose *Remove PDF password…* in the menu bar. Type the password and Squeeze saves a copy without it next to the original (`statement-unlocked.pdf`). The original is never changed. Nothing is uploaded, and the password is never saved, logged or put on a command line.

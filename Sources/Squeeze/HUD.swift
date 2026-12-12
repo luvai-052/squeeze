@@ -41,8 +41,27 @@ final class HUD: ObservableObject {
     private var expiry: [UUID: Date] = [:]
     private var sweepTimer: Timer?
 
+    /// Cards for files found automatically, waiting out the "appear after" delay. The job
+    /// itself starts at once; only the card waits, and it shows the latest state when it appears.
+    private var held: [UUID: Item] = [:]
+
     func update(_ item: Item) {
         guard Prefs.showHUD else { return }
+        if item.source == .watcher, !items.contains(where: { $0.id == item.id }) {
+            let first = held[item.id] == nil
+            held[item.id] = item
+            if first {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Prefs.cardDelay) { [weak self] in
+                    guard let self, let latest = self.held.removeValue(forKey: item.id) else { return }
+                    self.show(latest)
+                }
+            }
+            return
+        }
+        show(item)
+    }
+
+    private func show(_ item: Item) {
         let isNew: Bool
         if let i = items.firstIndex(where: { $0.id == item.id }) {
             let outputChanged = items[i].output != item.output || items[i].status != item.status
@@ -68,6 +87,7 @@ final class HUD: ObservableObject {
     }
 
     func dismiss(_ id: UUID) {
+        held[id] = nil
         items.removeAll { $0.id == id }
         expiry[id] = nil
         thumbs[id] = nil
@@ -75,7 +95,7 @@ final class HUD: ObservableObject {
     }
 
     func dismissAll() {
-        items.removeAll(); expiry.removeAll(); thumbs.removeAll(); layout()
+        held.removeAll(); items.removeAll(); expiry.removeAll(); thumbs.removeAll(); layout()
     }
 
     func snapshot(to out: String) { snapshotPanel(panel, out) }

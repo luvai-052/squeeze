@@ -392,6 +392,12 @@ final class Engine {
         // A watcher job queued before an earlier job on the same file finished would
         // otherwise squeeze Squeeze's own output a second time.
         if it.source == .watcher, previousOutput == nil, Marker.isSet(input) { throw Unchanged() }
+        if it.kind == .video, !VideoOptimiser.info(input).hasVideo {
+            // WhatsApp and voice recorders save audio as .mp4/.m4v with no picture in it.
+            // There is no video to compress: skip quietly when found automatically.
+            if it.source == .watcher { throw Unchanged() }
+            throw OptError("Audio only · no video to compress")
+        }
         // the original isn't replaced when unlocking, so it needs no backup
         if it.backup == nil && makeBackup && !it.options.removePassword { it.backup = try? backup(input) }
 

@@ -575,8 +575,10 @@ struct QuickAction: View {
 // MARK: - General
 
 struct GeneralPane: View {
+    static let delayStops: [Double] = [0.5, 1, 2, 3, 4, 5]
     @AppStorage(K.showHUD) var showHUD = true
     @AppStorage(K.hudSeconds) var hudSeconds = 6.0
+    @AppStorage(K.cardDelay) var cardDelay = 1.0
     @AppStorage(K.autoCopy) var autoCopy = false
     @AppStorage(K.dropZone) var dropZone = true
     @AppStorage(K.backups) var backups = true
@@ -612,6 +614,16 @@ struct GeneralPane: View {
                         HStack(spacing: 8) {
                             Slider(value: Binding(get: { hudSeconds }, set: { hudSeconds = $0.rounded() }), in: 2...30).frame(width: 150)
                             ValueBadge(text: "\(Int(hudSeconds)) s").frame(width: 50, alignment: .trailing)
+                        }
+                    }
+                    RowDivider()
+                    Row(title: "Appear after", subtitle: "For screenshots, downloads and watched folders. Files you drop show at once.",
+                        symbol: "hourglass", color: .mint) {
+                        HStack(spacing: 8) {
+                            Slider(value: Binding(get: { Double(Self.delayStops.firstIndex(of: cardDelay) ?? 1) },
+                                                  set: { cardDelay = Self.delayStops[Int($0.rounded())] }),
+                                   in: 0...Double(Self.delayStops.count - 1), step: 1).frame(width: 150)
+                            ValueBadge(text: cardDelay < 1 ? "0.5 s" : "\(Int(cardDelay)) s").frame(width: 50, alignment: .trailing)
                         }
                     }
                 }
