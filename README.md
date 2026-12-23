@@ -38,7 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/luvai-052/squeeze/main/install.sh |
 <details>
 <summary>Other ways to install</summary>
 
-- **Manual:** download `Squeeze.zip` from [Releases](https://github.com/luvai-052/squeeze/releases/latest), unzip it and drag Squeeze into Applications. The app isn't notarised, so the first time you open it, right-click it and choose **Open**.
+- **Manual:** download `Squeeze.zip` from [Releases](https://github.com/luvai-052/squeeze/releases/latest), unzip it and drag Squeeze into Applications. The app isn't notarised, so macOS may block it the first time. Open **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. On macOS 14 you can right-click it and choose **Open** instead.
 - **From source:** you need the Xcode Command Line Tools (`xcode-select --install`). Then run:
   ```bash
   git clone https://github.com/luvai-052/squeeze && cd squeeze && ./build.sh --install
