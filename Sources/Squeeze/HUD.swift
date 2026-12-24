@@ -45,8 +45,13 @@ final class HUD: ObservableObject {
     /// itself starts at once; only the card waits, and it shows the latest state when it appears.
     private var held: [UUID: Item] = [:]
 
+    /// Cards closed while their job was running: progress updates must not bring them back.
+    /// The result still gets a card.
+    private var dismissed: Set<UUID> = []
+
     func update(_ item: Item) {
         guard Prefs.showHUD else { return }
+        if item.status != .working { dismissed.remove(item.id) } else if dismissed.contains(item.id) { return }
         if item.source == .watcher, !items.contains(where: { $0.id == item.id }) {
             let first = held[item.id] == nil
             held[item.id] = item
@@ -72,7 +77,7 @@ final class HUD: ObservableObject {
             // Unchanged results from background watchers aren't worth a card
             if item.source == .watcher && item.status == .unchanged { return }
             items.insert(item, at: 0)
-            if items.count > 3 { items.removeLast() }
+            if items.count > 3 { let old = items.removeLast(); expiry[old.id] = nil; thumbs[old.id] = nil }
             isNew = true
             thumbnail(item)
         }
@@ -82,20 +87,17 @@ final class HUD: ObservableObject {
             let quick = item.status == .unchanged && item.source != .manual
             expiry[item.id] = Date().addingTimeInterval(quick ? 2.5 : item.status == .cancelled ? 4 : Prefs.hudSeconds)
         }
-        if isNew || items.count > 0 { layout() }
+        if isNew { layout() }   // progress updates don't change the panel's size
         scheduleSweep()
     }
 
     func dismiss(_ id: UUID) {
         held[id] = nil
+        if items.contains(where: { $0.id == id && $0.status == .working }) { dismissed.insert(id) }
         items.removeAll { $0.id == id }
         expiry[id] = nil
         thumbs[id] = nil
         layout()
-    }
-
-    func dismissAll() {
-        held.removeAll(); items.removeAll(); expiry.removeAll(); thumbs.removeAll(); layout()
     }
 
     func snapshot(to out: String) { snapshotPanel(panel, out) }
@@ -121,7 +123,11 @@ final class HUD: ObservableObject {
     }
 
     private func layout() {
-        guard !items.isEmpty, let screen = NSScreen.main else { panel.orderOut(nil); return }
+        guard !items.isEmpty, let screen = NSScreen.main else {
+            panel.orderOut(nil)
+            hovering = false   // a hidden panel never reports the pointer leaving
+            return
+        }
         let h = CGFloat(items.count) * (HUD.cardHeight + 8) + 8
         let vf = screen.visibleFrame
         panel.setFrame(NSRect(x: vf.maxX - HUD.width - 8, y: vf.minY + 8, width: HUD.width, height: min(h, vf.height - 16)), display: true)
@@ -233,7 +239,7 @@ struct ResultCard: View {
         guard let started = item.started else {
             return "Queued · \(size)"
         }
-        guard let p = item.progress, p > 0 else { return "Optimising \(size)…" }
+        guard let p = item.progress, p > 0 else { return item.options.extractAudio != nil ? "Extracting audio…" : "Optimising \(size)…" }
         let pct = "\(Int((p * 100).rounded(.down)))%"
         let at = item.progressAt ?? now
         let measured = at.timeIntervalSince(started)
@@ -245,17 +251,16 @@ struct ResultCard: View {
 
     /// Savings on the preview, so the text below stays one short line
     @ViewBuilder private var badge: some View {
-        if item.status == .done && (item.options.removeBackground || item.options.removePassword) {
-            // a cutout / unlocked copy is a new file, so a size change against the original means little
-            Text(item.options.removePassword ? "Unlocked" : "No background")
+        if item.status == .done && item.options.keepsOriginal {
+            // a cutout, unlocked copy or extracted sound is a new file, so a size change against the original means little
+            Text(item.options.removePassword ? "Unlocked" : item.options.removeBackground ? "No background" : "Audio")
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Color.accentColor, in: Capsule())
         } else if item.status == .done && item.newSize != item.oldSize {
             let smaller = item.newSize < item.oldSize
-            let pct = Int((abs(item.savedFraction) * 100).rounded())
-            Text(smaller ? "−\(pct)%" : "+\(pct)%")
+            Text(item.changeText)
                 .font(.system(size: 11, weight: .bold).monospacedDigit())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
@@ -275,6 +280,8 @@ struct ResultCard: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 Text(workingText(ctx.date)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
             }
+        case .done where item.options.extractAudio != nil:
+            Text("From the video · \(formatBytes(item.newSize))").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
         case .done:
             HStack(spacing: 4) {
                 Text(formatBytes(item.oldSize)).foregroundStyle(.secondary)
@@ -395,6 +402,14 @@ struct ActionBar: View {
                 }
                 if item.kind == .video {
                     Divider()
+                    if Tools.ffmpeg != nil {
+                        Menu("Extract audio") {
+                            Button("M4A (original quality)") { Engine.shared.extractAudio(from: item.id, as: "m4a") }
+                            Button("MP3 (plays anywhere)") { Engine.shared.extractAudio(from: item.id, as: "mp3") }
+                        }
+                    } else {
+                        Button("Extract audio") { Engine.shared.extractAudio(from: item.id, as: "m4a") }
+                    }
                     Button(item.options.removeAudio ? "Keep audio" : "Remove audio") { redo { $0.removeAudio.toggle() } }
                     Menu("Speed") {
                         ForEach([1.25, 1.5, 2.0, 3.0, 4.0], id: \.self) { s in Button("\(s.formatted())×") { redo { $0.speed = s } } }
@@ -494,8 +509,12 @@ final class DropModel: ObservableObject {
             let mute = a("Mute", "speaker.slash.fill") { $0.removeAudio = true }
             let toMP4 = a("To MP4", "film") { $0.convert = "mp4" }
             let toGIF = a("To GIF", "sparkles.tv") { $0.convert = "gif" }
+            let sound = DropAction(title: "Extract audio", caption: "Keeps video", symbol: "waveform",
+                                   options: { var o = Options(); o.extractAudio = "m4a"; return o }())
             primary = [optimise, aggressive, half2, mute, discord]
-            more = (exts.isSubset(of: ["mp4"]) ? [] : [toMP4]) + [toGIF] + others
+            // "Back" and five actions fill the panel. The custom size gives way to "To MP4";
+            // it's still under Fit under on the card.
+            more = Array(([sound] + (exts.isSubset(of: ["mp4"]) ? [] : [toMP4]) + [toGIF] + others).prefix(5))
         } else if !hasFolder && kinds == [.pdf] {
             heading = "Drop \(noun("PDF"))"
             let unlock = DropAction(title: "Unlock", caption: "Keeps original", symbol: "lock.open",

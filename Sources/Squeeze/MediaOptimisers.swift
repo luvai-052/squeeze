@@ -5,7 +5,10 @@ import PDFKit
 /// Videos go through ffmpeg using Apple's VideoToolbox *hardware* encoder and decoder,
 /// so the CPU mostly idles while the media engine does the work.
 enum VideoOptimiser {
-    struct Info { var hasVideo = false; var fps: Double = 0; var hasAudio = true; var width = 0; var height = 0; var duration: Double = 0 }
+    struct Info { var hasVideo = false; var fps: Double = 0; var hasAudio = true; var width = 0; var height = 0; var duration: Double = 0
+        /// Filled in by ffmpegInfo only
+        var audioCodec = "", audioMono = false
+    }
 
     static func info(_ url: URL) -> Info {
         let asset = AVURLAsset(url: url)
@@ -15,13 +18,42 @@ enum VideoOptimiser {
             if let v = try? await asset.loadTracks(withMediaType: .video).first {
                 info.hasVideo = true
                 info.fps = Double((try? await v.load(.nominalFrameRate)) ?? 0)
-                if let s = try? await v.load(.naturalSize) { info.width = Int(abs(s.width)); info.height = Int(abs(s.height)) }
+                if var s = try? await v.load(.naturalSize) {
+                    // as displayed: portrait phone videos are stored sideways with a rotation
+                    if let t = try? await v.load(.preferredTransform) { s = s.applying(t) }
+                    info.width = Int(abs(s.width)); info.height = Int(abs(s.height))
+                }
             }
             info.hasAudio = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
             if let d = try? await asset.load(.duration) { info.duration = d.seconds.isFinite ? d.seconds : 0 }
             sem.signal()
         }
         _ = sem.wait(timeout: .now() + 15)
+        // AVFoundation can't open MKV, WebM or AVI: ask ffmpeg, which is what encodes them
+        if !info.hasVideo, !["mp4", "m4v", "mov"].contains(normExt(url.pathExtension)), let i = ffmpegInfo(url) { return i }
+        return info
+    }
+
+    static func ffmpegInfo(_ url: URL) -> Info? {
+        guard let ff = Tools.ffmpeg,
+              let text = try? Tools.run(ff, ["-hide_banner", "-nostdin", "-i", url.path], timeout: 15, keep: 20_000).stderr else { return nil }
+        var info = Info(); info.hasAudio = false
+        for line in text.split(separator: "\n") {
+            if let m = line.firstMatch(of: #/Duration: (\d+):(\d+):([\d.]+)/#) {
+                info.duration = (Double(m.1) ?? 0) * 3600 + (Double(m.2) ?? 0) * 60 + (Double(m.3) ?? 0)
+            }
+            guard line.contains("Stream #") else { continue }
+            if line.contains("Audio:"), !info.hasAudio {
+                info.hasAudio = true
+                if let m = line.firstMatch(of: #/Audio: (\w+)/#) { info.audioCodec = String(m.1) }
+                info.audioMono = line.contains(", mono")
+            }
+            if line.contains("Video:"), !line.contains("attached pic"), !info.hasVideo {
+                info.hasVideo = true
+                if let m = line.firstMatch(of: #/, (\d+)x(\d+)/#) { info.width = Int(m.1) ?? 0; info.height = Int(m.2) ?? 0 }
+                if let m = line.firstMatch(of: #/([\d.]+) fps/#) { info.fps = Double(m.1) ?? 0 }
+            }
+        }
         return info
     }
 
@@ -115,12 +147,14 @@ enum VideoOptimiser {
 
     /// No-ffmpeg fallback: AVFoundation HEVC export (also hardware-encoded).
     static func avFoundationExport(_ input: URL, _ work: URL) throws -> URL {
-        let out = work.appendingPathComponent("out.mov")
+        // same kind of file as the original, so it's replaced instead of getting a .mov copy beside it
+        let ext = ["mp4", "m4v"].contains(normExt(input.pathExtension)) ? normExt(input.pathExtension) : "mov"
+        let out = work.appendingPathComponent("out.\(ext)")
         guard let s = AVAssetExportSession(asset: AVURLAsset(url: input), presetName: AVAssetExportPresetHEVCHighestQuality) else {
             throw OptError("Can't export this video")
         }
         s.outputURL = out
-        s.outputFileType = .mov
+        s.outputFileType = ext == "mp4" ? .mp4 : ext == "m4v" ? .m4v : .mov
         s.shouldOptimizeForNetworkUse = true
         let sem = DispatchSemaphore(value: 0)
         s.exportAsynchronously { sem.signal() }

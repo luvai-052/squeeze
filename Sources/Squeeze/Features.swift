@@ -31,7 +31,7 @@ struct TargetPreset: Hashable, Identifiable {
         else if t.hasSuffix("mb") { mult = 1_000_000; num.removeLast(2) }
         else if t.hasSuffix("m") { mult = 1_000_000; num.removeLast() }
         else { mult = 1_000_000 }
-        guard let v = Double(num), v > 0 else { return nil }
+        guard let v = Double(num), v * mult >= 1, v * mult < 1e15 else { return nil }   // also rejects inf / nan
         return Int64(v * mult)
     }
 }
@@ -66,6 +66,7 @@ enum SizeTarget {
             if size <= target || opts.audioBitrateK == 24 { break }
             kbps *= Double(target) / Double(size) * 0.97
         }
+        guard fileSize(out) <= target else { throw OptError("Too long to fit in \(formatBytes(target))") }
         return out
     }
 
@@ -344,7 +345,6 @@ final class RulesStore: ObservableObject {
                 set: { v in if let i = self.rules.firstIndex(where: { $0.id == id }) { self.rules[i][keyPath: kp] = v } })
     }
 }
-
 
 extension URL {
     /// Pasteboard and drag URLs don't always carry a trailing slash, so ask the disk.

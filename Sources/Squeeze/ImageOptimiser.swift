@@ -45,7 +45,13 @@ enum ImageOptimiser {
 
         // Animated GIF → GIF keeps its frames
         if inExt == "gif" && frames > 1 && target == "gif" {
-            return try gif(input, o, work.appendingPathComponent("out.gif"))
+            return try gif(input, o, work.appendingPathComponent("out.gif"), w, h)
+        }
+        // Multi-page TIFFs, animated PNG / WebP / HEIC: only the first page or frame would
+        // survive, so the file is left alone.
+        if frames > 1 && target == inExt && inExt != "jpg" && !o.removeBackground {
+            if o.isTransform || o.targetBytes != nil { throw OptError("Has several pages or frames · left as it is") }
+            throw Unchanged()
         }
 
         // Same format, no geometry change: format-specific fast paths
@@ -62,10 +68,12 @@ enum ImageOptimiser {
                 let img = try decode(src, w, h, nil)
                 let out = work.appendingPathComponent("out.tiff")
                 var p = outProps(props, orientationApplied: true)
-                p[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFCompression: 5] // LZW
+                var tiff = p[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+                tiff[kCGImagePropertyTIFFCompression] = 5   // LZW
+                p[kCGImagePropertyTIFFDictionary] = tiff
                 try write(img, to: out, ext: "tiff", quality: 1, props: p)
                 return out
-            case "gif": return try gif(input, o, work.appendingPathComponent("out.gif"))
+            case "gif": return try gif(input, o, work.appendingPathComponent("out.gif"), w, h)
             case "webp":
                 guard Tools.cwebp != nil else { throw Unchanged() }
             default:
@@ -84,7 +92,7 @@ enum ImageOptimiser {
             try write(img, to: pre, ext: "png", quality: 1, props: outProps(props, orientationApplied: true))
             let out = work.appendingPathComponent("out.webp")
             let wq = o.quality.map { String(Int($0 * 100)) } ?? (o.aggressive ? "60" : "80")
-            let r = try Tools.run(cwebp, ["-quiet", "-mt", "-q", wq, "-metadata", Prefs.stripMetadata ? "none" : "all", pre.path, "-o", out.path])
+            let r = try Tools.run(cwebp, ["-quiet", "-mt", "-q", wq, "-metadata", Prefs.stripMetadata ? "icc" : "all", pre.path, "-o", out.path])
             guard r.status == 0 else { throw OptError("cwebp failed: \(r.stderr)") }
             return out
         }
@@ -232,12 +240,36 @@ enum ImageOptimiser {
 
     /// jpegoptim (libjpeg-turbo, 4:2:0, optimised Huffman, progressive) gives 2-4× smaller
     /// files than ImageIO at the same SSIM. `-m` only re-encodes when above that quality.
+    /// Stripping keeps the colour profile: without it Display P3 photos (iPhone) look dull.
+    private static var jpegStrip: [String] {
+        Prefs.stripMetadata ? ["--strip-exif", "--strip-iptc", "--strip-com", "--strip-xmp"] : ["--strip-none"]
+    }
+
+    /// Stripping EXIF also drops the orientation, and a phone photo would then show sideways.
+    /// Puts back a minimal EXIF block holding only that.
+    static func keepOrientation(_ file: URL, _ props: [CFString: Any]) throws {
+        guard let o = (props[kCGImagePropertyOrientation] as? NSNumber)?.uint8Value, (2...8).contains(o),
+              let src = CGImageSourceCreateWithURL(file as CFURL, nil) else { return }
+        let now = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? NSNumber
+        guard now?.uint8Value != o else { return }
+        var data = try Data(contentsOf: file)
+        // goes after the JFIF header when there is one, which must come first
+        var at = 2
+        if data.count > 6, data[2] == 0xFF, data[3] == 0xE0 { at = 4 + Int(data[4]) << 8 + Int(data[5]) }
+        guard at < data.count else { return }
+        let exif: [UInt8] = [0xFF, 0xE1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0,     // APP1, length, "Exif"
+                             0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 1,                  // big-endian TIFF, one entry
+                             0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, o, 0, 0,             // Orientation, SHORT
+                             0, 0, 0, 0]
+        data.insert(contentsOf: exif, at: at)
+        try data.write(to: file)
+    }
+
     @discardableResult
     static func jpegoptimLossy(_ file: URL, _ o: Options) -> Bool {
         guard let jo = Tools.jpegoptim else { return false }
         let q = Int((quality("jpg", o) * 100).rounded())
-        let r = try? Tools.run(jo, ["--quiet", "-m\(q)", "--all-progressive",
-                                    Prefs.stripMetadata ? "--strip-all" : "--strip-none", file.path])
+        let r = try? Tools.run(jo, ["--quiet", "-m\(q)", "--all-progressive"] + jpegStrip + [file.path])
         return r?.status == 0
     }
 
@@ -245,7 +277,7 @@ enum ImageOptimiser {
         let out = work.appendingPathComponent("out.jpg")
         if Tools.jpegoptim != nil {
             try FileManager.default.copyItem(at: input, to: out)
-            if jpegoptimLossy(out, o) { return out }
+            if jpegoptimLossy(out, o) { try keepOrientation(out, props); return out }
             try? FileManager.default.removeItem(at: out)
         }
         guard let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
@@ -262,8 +294,9 @@ enum ImageOptimiser {
         }
         guard CGImageDestinationFinalize(dest) else { throw OptError("JPEG encoding failed") }
         if let jo = Tools.jpegoptim {
-            _ = try? Tools.run(jo, ["--quiet", "--all-progressive", Prefs.stripMetadata ? "--strip-all" : "--strip-none", out.path])
+            _ = try? Tools.run(jo, ["--quiet", "--all-progressive"] + jpegStrip + [out.path])
         }
+        try keepOrientation(out, props)
         return out
     }
 
@@ -295,11 +328,18 @@ enum ImageOptimiser {
         return out
     }
 
-    static func gif(_ input: URL, _ o: Options, _ out: URL) throws -> URL {
+    static func gif(_ input: URL, _ o: Options, _ out: URL, _ w: Int, _ h: Int) throws -> URL {
         if let gs = Tools.gifsicle {
             // -O1 gives the same size as -O3 on real GIFs at a fifth of the CPU time.
             var args = [o.aggressive ? "-O2" : "-O1", "--lossy=\(o.aggressive ? 80 : 30)", "--no-warnings"]
-            if let f = o.downscale { args += ["--scale", String(format: "%.3f", f)] }
+            var scale = o.downscale ?? 1
+            if let c = o.crop, w > 0, h > 0 {
+                let ar = c.w / c.h
+                let cw = max(1, min(w, Int(Double(h) * ar))), ch = max(1, min(h, Int(Double(w) / ar)))
+                args += ["--crop", "\((w - cw) / 2),\((h - ch) / 2)+\(cw)x\(ch)"]
+                if c.exact { scale = min(scale, c.w / Double(cw)) }
+            }
+            if scale < 1 { args += ["--scale", String(format: "%.4f", scale)] }
             args += ["-o", out.path, input.path]
             let r = try Tools.run(gs, args)
             guard r.status == 0 else { throw OptError("gifsicle failed: \(r.stderr)") }

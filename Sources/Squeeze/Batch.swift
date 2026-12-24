@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Bulk mode: whole folders (or many files) go through the normal job queues – images
-/// on the image queue, videos/PDFs one at a time – at background priority. Progress is
-/// one small panel instead of hundreds of result cards. Nothing here exists while idle.
+/// on the image queue, videos/PDFs one at a time – at full
+/// speed, since the user is waiting. Progress is one small panel instead of hundreds of result cards. Nothing here exists while idle.
 final class Batch: ObservableObject {
     let id = UUID()
     @Published var title: String
@@ -17,6 +17,7 @@ final class Batch: ObservableObject {
     @Published var scanning = true
     @Published var cancelled = false
     var roots: [URL] = []
+    var extracting = false
     var seen: Set<UUID> = []
 
     init(title: String) { self.title = title }
@@ -57,8 +58,9 @@ final class Batches {
         }
         b.scanning = true
         b.roots += urls
+        b.extracting = options.extractAudio != nil
         DispatchQueue.global(qos: .utility).async {
-            let files = Batches.collect(urls)
+            let files = Batches.collect(urls, for: options)
             DispatchQueue.main.async {
                 guard !b.cancelled else { return }
                 b.total += files.count
@@ -69,7 +71,9 @@ final class Batches {
         }
     }
 
-    static func collect(_ urls: [URL]) -> [URL] {
+    /// Extracting audio only looks at videos, including ones Squeeze has already compressed.
+    static func collect(_ urls: [URL], for options: Options = Options()) -> [URL] {
+        let sound = options.extractAudio != nil
         let fm = FileManager.default
         let backups = Engine.shared.backupRoot.path
         var out: [URL] = []
@@ -83,7 +87,8 @@ final class Batches {
             let e = fm.enumerator(at: u, includingPropertiesForKeys: [.isRegularFileKey],
                                   options: [.skipsHiddenFiles, .skipsPackageDescendants])
             while let f = e?.nextObject() as? URL {
-                guard MediaKind.of(f) != nil, !f.path.hasPrefix(backups), !Marker.isSet(f) else { continue }
+                guard let kind = MediaKind.of(f), !f.path.hasPrefix(backups),
+                      sound ? kind == .video : !Marker.isSet(f) else { continue }
                 out.append(f)
             }
         }
@@ -98,6 +103,7 @@ final class Batches {
         b.seen.insert(it.id)
         b.finished += 1
         switch it.status {
+        case .done where it.options.keepsOriginal: b.improved += 1   // a new file: nothing was saved
         case .done: b.improved += 1; b.before += it.oldSize; b.after += it.newSize
         case .failed: b.failed += 1
         default: break
@@ -122,7 +128,7 @@ final class Batches {
     private func finish(_ b: Batch) {
         b.current = ""
         let w = DispatchWorkItem { [weak self] in
-            guard let self, self.active === b else { return }
+            guard let self, self.active === b, b.isDone else { return }   // more may have been added
             self.dismiss()
         }
         hideWork = w
@@ -185,12 +191,12 @@ struct BatchView: View {
     private var headline: String {
         if batch.cancelled { return "Stopped – \(batch.title)" }
         if batch.isDone { return "Done – \(batch.title)" }
-        return batch.scanning && batch.total == 0 ? "Scanning \(batch.title)…" : "Optimising \(batch.title)"
+        return batch.scanning && batch.total == 0 ? "Scanning \(batch.title)…" : "\(batch.extracting ? "Extracting audio from" : "Optimising") \(batch.title)"
     }
 
     private var detail: String {
         if batch.isDone {
-            var s = "\(batch.improved) of \(batch.total) smaller"
+            var s = "\(batch.improved) of \(batch.total) \(batch.extracting ? "extracted" : "smaller")"
             if batch.failed > 0 { s += " · \(batch.failed) failed" }
             return s
         }

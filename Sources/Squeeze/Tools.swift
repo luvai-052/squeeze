@@ -43,7 +43,7 @@ enum Tools {
     /// `progress` turns a line of the tool's stdout into a 0…1 fraction for the running job.
     @discardableResult
     static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 3 * 3600,
-                    progress: ((Substring) -> Double?)? = nil, stdin: Data? = nil) throws -> Result {
+                    progress: ((Substring) -> Double?)? = nil, stdin: Data? = nil, keep: Int = 400) throws -> Result {
         try JobProgress.check()
         let fm = FileManager.default
         let p = Process()
@@ -102,7 +102,7 @@ enum Tools {
         try? errHandle.close()
         if job?.isCancelled == true { throw Cancelled() }
         let err = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
-        return Result(status: p.terminationStatus, stderr: String(err.trimmingCharacters(in: .whitespacesAndNewlines).suffix(400)))
+        return Result(status: p.terminationStatus, stderr: String(err.trimmingCharacters(in: .whitespacesAndNewlines).suffix(keep)))
     }
 
     static var brewCommand: String {

@@ -69,6 +69,15 @@ enum K {
 
     static let savedBytes = "savedBytes"
     static let optimisedCount = "optimisedCount"
+
+    static let autoUpdateCheck = "autoUpdateCheck"
+    static let announcedVersion = "announcedVersion"
+    static let shareUsage = "shareUsage"
+    static let shareAsked = "shareAsked"
+    static let usage = "usage"
+    static let countedDay = "countedDay"
+    static let countedWeek = "countedWeek"
+    static let countedMonth = "countedMonth"
 }
 
 enum Prefs {
@@ -127,6 +136,8 @@ enum Prefs {
             K.ssMonthly: false,
             K.savedBytes: 0,
             K.optimisedCount: 0,
+            K.autoUpdateCheck: true,
+            K.shareUsage: false,
         ])
     }
 
@@ -192,10 +203,12 @@ enum Prefs {
         return Int64(max(1, mb)) * 1_000_000
     }
 
-    static func addSaved(_ bytes: Int64) {
-        guard bytes > 0 else { return }
-        d.set(d.integer(forKey: K.savedBytes) + Int(bytes), forKey: K.savedBytes)
-        d.set(d.integer(forKey: K.optimisedCount) + 1, forKey: K.optimisedCount)
+    private static let savedLock = NSLock()
+    /// Called from both job queues at once, hence the lock. Negative when a file is restored.
+    static func addSaved(_ bytes: Int64, files: Int) {
+        savedLock.lock(); defer { savedLock.unlock() }
+        d.set(max(0, d.integer(forKey: K.savedBytes) + Int(bytes)), forKey: K.savedBytes)
+        d.set(max(0, d.integer(forKey: K.optimisedCount) + files), forKey: K.optimisedCount)
     }
 }
 
@@ -210,7 +223,7 @@ enum Power {
     }
 
     /// `kind == nil` asks about automatic work in general (e.g. for the menu).
-    /// Low Power Mode only defers heavy kinds (video/PDF); images are cheap.
+    /// Low Power Mode only defers everything but images; images are cheap.
     static func shouldDeferAutomatic(_ kind: MediaKind? = nil) -> Bool {
         if Prefs.paused { return true }
         let pi = ProcessInfo.processInfo

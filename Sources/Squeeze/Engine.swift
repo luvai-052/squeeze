@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import os
 
 let log = Logger(subsystem: "local.squeeze", category: "engine")
@@ -33,7 +33,9 @@ struct CropSpec: Hashable {
         let lower = s.lowercased()
         for (sep, exact) in [(":", false), ("x", true), ("×", true)] {
             let parts = lower.split(separator: Character(sep))
-            if parts.count == 2, let a = Double(parts[0]), let b = Double(parts[1]), a > 0, b > 0 {
+            // bounded: "inf" and "1e30" parse as numbers but crash when turned into pixels
+            let ok = exact ? 1.0...100_000 : 0.001...100_000
+            if parts.count == 2, let a = Double(parts[0]), let b = Double(parts[1]), ok.contains(a), ok.contains(b) {
                 return CropSpec(w: a, h: b, exact: exact)
             }
         }
@@ -70,17 +72,31 @@ struct Options: Hashable {
     /// Save a copy of a PDF without its password (PDFUnlocker). The password itself never
     /// goes in here: Engine holds it for the one job.
     var removePassword = false
+    /// Save the sound of a video as its own file: "m4a" or "mp3"
+    var extractAudio: String? = nil
+
+    /// The result is a new file beside the original, which is never touched
+    var keepsOriginal: Bool { removeBackground || removePassword || extractAudio != nil }
 
     /// A transform is kept even when the file gets bigger (the user asked for it).
     var isTransform: Bool {
-        downscale != nil || convert != nil || crop != nil || removeAudio || speed != nil || maxFPS != nil || removeBackground || removePassword
+        downscale != nil || convert != nil || crop != nil || removeAudio || speed != nil || maxFPS != nil || keepsOriginal
     }
 
     static let imageTargets = ["jpg", "png", "heic", "avif", "gif", "webp", "tiff"]
     static let videoTargets = ["mp4", "mov", "gif"]
+    static let audioTargets = ["m4a", "mp3"]
+    static let speeds = 0.1...100.0
 
     func sanitised(for kind: MediaKind, ext: String) -> Options {
         var o = self
+        if let e = o.extractAudio {
+            // Only the sound is wanted. Other kinds of file keep the option, so the job says
+            // it can't be done instead of quietly compressing them.
+            o = Options()
+            o.extractAudio = Self.audioTargets.contains(e.lowercased()) ? e.lowercased() : "m4a"
+            return o
+        }
         if let c = o.convert {
             let n = normExt(c)
             switch kind {
@@ -107,6 +123,8 @@ struct Options: Hashable {
         if kind == .pdf || kind == .audio { o.downscale = nil }
         if kind == .audio { o.crop = nil }
         if let d = o.downscale, !(d > 0 && d < 1) { o.downscale = nil }
+        if let s = o.speed, !Self.speeds.contains(s) { o.speed = nil }
+        if let f = o.maxFPS, f < 1 { o.maxFPS = nil }
         return o
     }
 }
@@ -158,8 +176,18 @@ struct Item: Identifiable {
     var progressAt: Date? = nil
     var post: PostActions? = nil
     var batch: UUID? = nil
+    /// What this file has already added to the "space saved" total, so running it again
+    /// doesn't count it twice; nil = not counted
+    var counted: Int64? = nil
+    /// The clipboard's change count when a clipboard job started
+    var clipboardCount: Int? = nil
 
     var savedFraction: Double { oldSize > 0 ? 1 - Double(newSize) / Double(oldSize) : 0 }
+    /// "−42%", or "+12%" when a conversion made the file bigger
+    var changeText: String {
+        let pct = Int((savedFraction * 100).rounded())
+        return (pct >= 0 ? "−" : "+") + "\(abs(pct))%"
+    }
 }
 
 final class Engine {
@@ -178,6 +206,9 @@ final class Engine {
     /// main-thread only
     private(set) var items: [UUID: Item] = [:]
     private var order: [UUID] = []
+    /// Finished jobs, oldest first. Only these are ever forgotten: a queued or running job must
+    /// stay known, or it can't be stopped, show progress or block a second job on its file.
+    private var finished: [UUID] = []
     var onUpdate: ((Item) -> Void)?
     /// Queued and running jobs, so they can be cancelled. Touched from worker threads.
     private var jobs: [UUID: JobProgress] = [:]
@@ -217,12 +248,12 @@ final class Engine {
         return items.values.contains { $0.status == .working &&
             ($0.original.standardizedFileURL.path == path || $0.output.standardizedFileURL.path == path) }
     }
-    var isBusy: Bool { imageQueue.operationCount + heavyQueue.operationCount > 0 }
+    var isBusy: Bool { items.values.contains { $0.status == .working } }
 
     // MARK: - Public API (main thread)
 
-    @discardableResult
     /// `urgent`: found automatically but awaited right away (screenshots), so it skips low-impact mode.
+    @discardableResult
     func optimise(_ url: URL, options: Options = Options(), source: Source,
                   post: PostActions? = nil, batch: UUID? = nil, urgent: Bool = false) -> UUID? {
         // A symlink is optimised where it points: its own size is not the file's, and
@@ -233,6 +264,7 @@ final class Engine {
                         options: options.sanitised(for: kind, ext: url.pathExtension))
         item.post = post
         item.batch = batch
+        if source == .clipboard { item.clipboardCount = NSPasteboard.general.changeCount }
         item.oldSize = fileSize(url)
         submit(item, input: url, previousOutput: nil, background: source == .watcher && !urgent)
         return item.id
@@ -251,6 +283,21 @@ final class Engine {
         return item.id
     }
 
+    /// Saves the sound of a finished card's video as a separate job with its own card, so the
+    /// video and its card stay as they are.
+    func extractAudio(from id: UUID, as format: String) {
+        guard let video = items[id], video.kind == .video, video.status != .working else { return }
+        var o = Options(); o.extractAudio = format
+        var item = Item(id: UUID(), original: video.output, output: video.output, kind: .video, source: .manual,
+                        options: o.sanitised(for: .video, ext: video.output.pathExtension))
+        // The untouched backup has the best sound, and the only sound if this video was muted.
+        // A changed speed is only in the result, though.
+        let backup = video.backup.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let input = video.options.speed == nil ? backup ?? video.output : video.output
+        item.oldSize = fileSize(input)
+        submit(item, input: input, previousOutput: nil, background: false)
+    }
+
     private func takePassword(_ id: UUID) -> String? {
         jobsLock.lock(); defer { jobsLock.unlock() }
         return passwords.removeValue(forKey: id)
@@ -259,11 +306,13 @@ final class Engine {
     /// Re-run with different options, always starting from the original bytes (backup).
     func reprocess(_ id: UUID, options: Options) {
         guard var item = items[id] else { return }
-        if item.options.removePassword {
-            // the unlocked copy is now the file being worked on; the locked one is never touched
+        var options = options
+        if item.options.removePassword || item.options.extractAudio != nil {
+            // the new copy is now the file being worked on; the one it came from is never touched
             guard item.status == .done else { return }
             item.original = item.output
-            item.options.removePassword = false
+            options.removePassword = false
+            options.extractAudio = nil
         }
         let input = item.backup.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? item.output
         item.options = options.sanitised(for: item.kind, ext: item.original.pathExtension)
@@ -271,6 +320,7 @@ final class Engine {
         item.started = nil
         item.progress = nil
         item.progressAt = nil
+        if item.source == .clipboard { item.clipboardCount = NSPasteboard.general.changeCount }
         submit(item, input: input, previousOutput: item.output, background: false)
     }
 
@@ -299,6 +349,7 @@ final class Engine {
             it.output = it.original
             it.newSize = it.oldSize
             it.status = .restored
+            if let c = it.counted { Prefs.addSaved(-c, files: -1); it.counted = nil }
         } catch {
             it.status = .failed("Restore failed: \(error.localizedDescription)")
         }
@@ -323,9 +374,17 @@ final class Engine {
     private func publish(_ it: Item) {
         if items[it.id] == nil {
             order.insert(it.id, at: 0)
-            if order.count > 40 { items[order.removeLast()] = nil }
         }
         items[it.id] = it
+        finished.removeAll { $0 == it.id }
+        if it.status != .working {
+            finished.append(it.id)
+            if finished.count > 40 {
+                let old = finished.removeFirst()
+                items[old] = nil
+                order.removeAll { $0 == old }
+            }
+        }
         onUpdate?(it)
     }
 
@@ -384,7 +443,11 @@ final class Engine {
         } catch {
             let path = it.original.path, msg = error.localizedDescription
             log.error("\(path, privacy: .public): \(msg, privacy: .public)")
-            it.status = .failed(error.localizedDescription)
+            it.status = .failed(msg)
+            // a failed first run replaced nothing either
+            if previousOutput == nil, let b = it.backup, FileManager.default.fileExists(atPath: path) {
+                try? FileManager.default.removeItem(at: b); it.backup = nil
+            }
         }
     }
 
@@ -393,23 +456,28 @@ final class Engine {
         guard fm.fileExists(atPath: input.path) else { throw OptError("File not found") }
         let inSize = fileSize(input)
         it.oldSize = inSize
-        if it.options.skipOptimise { throw Unchanged() }
+        // "Optimise: No" still does the conversion, resize or size limit the rule asks for
+        if it.options.skipOptimise && !it.options.isTransform && it.options.targetBytes == nil { throw Unchanged() }
         // A watcher job queued before an earlier job on the same file finished would
         // otherwise squeeze Squeeze's own output a second time.
         if it.source == .watcher, previousOutput == nil, Marker.isSet(input) { throw Unchanged() }
         // WhatsApp and voice recorders save audio as .mp4/.m4v with no picture in it:
         // those go through the audio path, keeping their extension.
-        var audioOnly = false
-        if it.kind == .video {
+        var kind = it.kind
+        let extracting = it.options.extractAudio
+        if extracting != nil {
+            guard kind == .video else { throw OptError("Only videos have audio to extract") }
+        } else if kind == .video {
             let vi = VideoOptimiser.info(input)
             if !vi.hasVideo {
                 guard vi.hasAudio else { throw OptError("No video or audio found") }
                 guard !it.options.isTransform else { throw OptError("Audio only · no video to change") }
-                audioOnly = true
+                guard ["mp4", "m4v", "mov"].contains(normExt(input.pathExtension)) else { throw Unchanged() }
+                kind = .audio
             }
         }
-        // the original isn't replaced when unlocking, so it needs no backup
-        if it.backup == nil && makeBackup && !it.options.removePassword { it.backup = try? backup(input) }
+        // the original isn't replaced when unlocking or extracting, so it needs no backup
+        if it.backup == nil && makeBackup && !it.options.removePassword && extracting == nil { it.backup = try? backup(input) }
 
         let work = tmpRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -420,20 +488,21 @@ final class Engine {
         if it.options.removePassword {
             guard let pw = takePassword(it.id) else { throw OptError("Password needed") }
             produced = try PDFUnlocker.run(input, password: pw, work)
-        } else if let t = target, it.kind != .image, inSize > t, !audioOnly {
+        } else if let format = extracting {
+            produced = try AudioOptimiser.extract(input, format, work)
+        } else if let t = target, kind != .image, inSize > t {
             // Videos and PDFs aim straight at a computed bitrate / resolution –
             // a normal pass first would waste a full (slow) encode
-            produced = try SizeTarget.fit(it.kind, input, it.options, work, t)
+            produced = try SizeTarget.fit(kind, input, it.options, work, t)
         } else {
-            switch it.kind {
+            switch kind {
             case .image: produced = try ImageOptimiser.run(input, it.options, work)
-            case .video: produced = try (audioOnly ? AudioOptimiser.run(input, it.options, work)
-                                                   : VideoOptimiser.run(input, it.options, work))
+            case .video: produced = try VideoOptimiser.run(input, it.options, work)
             case .pdf: produced = try PDFOptimiser.run(input, it.options, work)
             case .audio: produced = try AudioOptimiser.run(input, it.options, work)
             }
             if let t = target, fileSize(produced) > t {
-                produced = try SizeTarget.fit(it.kind, input, it.options, work, t)
+                produced = try SizeTarget.fit(kind, input, it.options, work, t)
             }
         }
         // last point a cancel can take effect: after this the result replaces the file
@@ -456,9 +525,10 @@ final class Engine {
         var dest: URL
         if let prev = previousOutput, prev != it.original, normExt(prev.pathExtension) == normExt(produced.pathExtension) {
             dest = prev   // re-running a converted / renamed / moved result: replace it where it is
-        } else if it.options.removeBackground || it.options.removePassword {
-            // never replace the original: the cutout / unlocked copy is a new file beside it
-            let name = it.original.deletingPathExtension().lastPathComponent + (it.options.removePassword ? "-unlocked" : "-no-bg")
+        } else if it.options.keepsOriginal {
+            // never replace the original: the cutout / unlocked copy / sound is a new file beside it
+            let name = it.original.deletingPathExtension().lastPathComponent
+                + (it.options.removePassword ? "-unlocked" : it.options.removeBackground ? "-no-bg" : "")
             dest = Engine.unique(it.original.deletingLastPathComponent().appendingPathComponent(name)
                 .appendingPathExtension(produced.pathExtension))
         } else if sameExt {
@@ -486,13 +556,20 @@ final class Engine {
         Marker.set(dest)
         // WAV/AIFF/FLAC → .m4a is a replacement, not a copy: keeping both would cost space,
         // not save it. The original goes to the Trash (and Backups); Restore brings it back.
-        if it.kind == .audio, previousOutput == nil, dest != it.original, fm.fileExists(atPath: it.original.path) {
+        if it.kind == .audio, previousOutput == nil || previousOutput == it.original, dest != it.original, fm.fileExists(atPath: it.original.path) {
             try? fm.trashItem(at: it.original, resultingItemURL: nil)
         }
         it.output = dest
         it.newSize = fileSize(dest)
         it.status = .done
-        if !it.options.removeBackground && !it.options.removePassword { Prefs.addSaved(it.oldSize - it.newSize) }
+        if extracting != nil { it.kind = .audio }   // what its card is about from here on
+        if !it.options.keepsOriginal {
+            let saved = max(0, it.oldSize - it.newSize)
+            if saved > 0 || it.counted != nil {
+                Prefs.addSaved(saved - (it.counted ?? 0), files: it.counted == nil ? 1 : 0)
+                it.counted = saved
+            }
+        }
     }
 
     /// Rename / move / file into monthly folders after the job (rules + screenshots).
@@ -571,16 +648,31 @@ final class Engine {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         let dir = backupRoot.appendingPathComponent(df.string(from: Date()))
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            // First backup of a new day: also drop expired ones, since the app can run for
+            // weeks without a relaunch. No timer needed.
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            DispatchQueue.global(qos: .background).async { self.pruneBackups() }
+        }
         let dest = dir.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)")
         try FileManager.default.copyItem(at: url, to: dest)
         return dest
     }
 
-    /// Removes old backups, clipboard temp files and leftovers. Run once at launch.
     private let launched = Date()
 
+    /// Removes old backups, clipboard temp files and leftovers. Run once at launch.
     func cleanup() {
+        pruneBackups()
+        let fm = FileManager.default
+        // Leftovers from earlier runs only: jobs started since launch are still using theirs
+        for d in (try? fm.contentsOfDirectory(at: tmpRoot, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            let made = (try? d.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+            if made < launched { try? fm.removeItem(at: d) }
+        }
+    }
+
+    private func pruneBackups() {
         let fm = FileManager.default
         let keepDays = Prefs.backupDays
         let cutoff = Date().addingTimeInterval(-Double(max(1, keepDays)) * 86400)
@@ -593,11 +685,6 @@ final class Engine {
         for f in (try? fm.contentsOfDirectory(at: clipboardDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
             let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
             if m < dayAgo { try? fm.removeItem(at: f) }
-        }
-        // Leftovers from earlier runs only: jobs started since launch are still using theirs
-        for d in (try? fm.contentsOfDirectory(at: tmpRoot, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
-            let made = (try? d.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
-            if made < launched { try? fm.removeItem(at: d) }
         }
     }
 

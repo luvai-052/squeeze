@@ -487,10 +487,13 @@ struct OverviewPane: View {
                         HStack(spacing: Space.s) {
                             Text(it.output.lastPathComponent).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
                             Spacer()
-                            if it.status == .done {
+                            if it.status == .done && it.options.keepsOriginal {
+                                Text("New file · \(formatBytes(it.newSize))")
+                                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                            } else if it.status == .done {
                                 Text("\(formatBytes(it.oldSize)) → \(formatBytes(it.newSize))")
                                     .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                                ValueBadge(text: "−\(Int((it.savedFraction * 100).rounded()))%")
+                                ValueBadge(text: it.changeText)
                             } else {
                                 Text(statusText(it.status)).font(.system(size: 11)).foregroundStyle(.secondary)
                             }
@@ -510,7 +513,7 @@ struct OverviewPane: View {
         let pi = ProcessInfo.processInfo
         if pi.thermalState == .serious || pi.thermalState == .critical { return "Waiting for your Mac to cool down" }
         if Prefs.d.bool(forKey: K.pauseOnLowPower) && pi.isLowPowerModeEnabled {
-            return "Low Power Mode – images only, videos & PDFs wait"
+            return "Low Power Mode – only images are optimised"
         }
         return "Watching your folders and clipboard"
     }
@@ -591,6 +594,8 @@ struct GeneralPane: View {
     @AppStorage(K.keepDates) var keepDates = true
     @AppStorage(K.stripMetadata) var strip = true
     @AppStorage(K.customTargetMB) var customMB = 5.0
+    @AppStorage(K.autoUpdateCheck) var autoCheck = true
+    @AppStorage(K.shareUsage) var shareUsage = false
     let loginItem = State(initialValue: SMAppService.mainApp.status == .enabled)
     let loginError = State<String?>(initialValue: nil)
     let backupSize = State(initialValue: "…")
@@ -608,6 +613,24 @@ struct GeneralPane: View {
                             loginError.wrappedValue = nil
                         } catch { loginError.wrappedValue = error.localizedDescription }
                     }))
+            }
+
+            if UpdateConfig.enabled {
+                Card(title: "Updates & privacy",
+                     footer: "Checking for updates sends your Squeeze and macOS versions and chip type, so active Macs can be counted without an ID. Your files and their names never leave your Mac.") {
+                    SwitchRow(title: "Check for updates automatically", subtitle: "Squeeze asks before it installs anything",
+                              symbol: "arrow.down.circle.fill", color: .blue, isOn: $autoCheck)
+                    RowDivider()
+                    SwitchRow(title: "Share anonymous totals", subtitle: "File types, actions used, failures and space saved, once a day",
+                              symbol: "chart.bar.fill", color: brand, isOn: Binding(get: { shareUsage }, set: {
+                        shareUsage = $0
+                        if !$0 { Prefs.d.removeObject(forKey: K.usage) }
+                    }))
+                    RowDivider()
+                    Row(title: "Version \(appVersion)", indent: true) {
+                        Button("Check Now") { Updater.shared.checkNow() }
+                    }
+                }
             }
 
             Card(title: "Results") {
@@ -892,7 +915,7 @@ struct AudioPane: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            Card(title: "Files", footer: "Files that are already lean are left alone: an MP3 or AAC is only re-encoded when its bitrate is well above what it needs, and the result must be at least 15% smaller. Tags and cover art are kept.") {
+            Card(title: "Files", footer: "Files that are already lean are left alone: an MP3 or AAC is only re-encoded when its bitrate is well above what it needs, and the result must be at least 15% smaller. Tags and cover art are kept. WAV, AIFF and FLAC convert at a higher rate: 192 kbps, or 128 on Smaller.") {
                 SwitchRow(title: "Convert WAV, AIFF and FLAC to M4A",
                           subtitle: "About 7× smaller. The original goes to the Trash and Backups, so Restore brings it back.",
                           symbol: "arrow.triangle.2.circlepath", color: .pink, isOn: $convertLossless)
@@ -943,7 +966,7 @@ struct BatteryPane: View {
             }
 
             Card(title: "Performance",
-                 footer: "Videos and PDFs always run one at a time. Everything pauses if your Mac gets hot.") {
+                 footer: "Videos, audio and PDFs always run one at a time. Everything pauses if your Mac gets hot.") {
                 SwitchRow(title: "Low-impact mode",
                           subtitle: "Files from watched folders run on efficiency cores, so you won't notice them. Files you drop or pick run at full speed.",
                           symbol: "tortoise.fill", color: .green, isOn: $lowImpact)
@@ -958,7 +981,7 @@ struct BatteryPane: View {
             }
 
             Card(title: "Power") {
-                SwitchRow(title: "Defer videos & PDFs in Low Power Mode", subtitle: "Images are cheap and still run",
+                SwitchRow(title: "Images only in Low Power Mode", subtitle: "Videos, audio and PDFs are left alone. Images are cheap and still run.",
                           symbol: "leaf.fill", color: .yellow, isOn: $pauseOnLowPower)
                 RowDivider()
                 SwitchRow(title: "Pause everything on battery", symbol: "battery.25percent", color: .red, isOn: $pauseOnBattery)

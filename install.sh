@@ -26,7 +26,7 @@ die() { print -P "%F{red}error:%f $1"; exit 1; }
 [[ $(uname -s) == Darwin ]] || die "Squeeze is a macOS app."
 major=$(sw_vers -productVersion | cut -d. -f1)
 (( major >= 14 )) || die "Squeeze needs macOS 14 (Sonoma) or later."
-[[ $(uname -m) == arm64 ]] || die "Release builds are Apple Silicon only. Use --from-source on Intel Macs."
+(( FROM_SOURCE )) || [[ $(uname -m) == arm64 ]] || die "Release builds are Apple Silicon only. Use --from-source on Intel Macs."
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 

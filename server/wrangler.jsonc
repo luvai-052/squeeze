@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "squeeze-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "squeeze-api.luvai.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [{ "binding": "DB", "database_name": "squeeze", "database_id": "ae3c529a-ee09-43f0-a338-f12bca24b549", "migrations_dir": "migrations" }],
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "4107", "simple": { "limit": 30, "period": 60 } }],
+  // Same key as UpdateConfig.publicKey in the app. Public: it can only check signatures.
+  "vars": { "RELEASE_PUBLIC_KEY": "cvCoPQTQRK8+pF7uGBg8pYySnrHG2SsK5I6eS/hz4uE=" },
+  // Errors only. Invocation logs and traces stay off because they record IP addresses.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false }
+  }
+}

@@ -20,6 +20,8 @@ enum CLI {
                               mp4 | mov | gif (videos)
           --crop SPEC         aspect "16:9" or exact size "1200x675"
           --remove-audio      drop audio track (videos)
+          --extract-audio     save the sound of a video next to it as .m4a, copied
+                              without loss when possible; add --mp3 for an MP3
           --remove-bg         cut the subject out into a new transparent PNG (images)
           --speed X           speed up video, e.g. 2
           --fps N             cap frame rate (videos)
@@ -33,8 +35,8 @@ enum CLI {
     """
 
     static func main(_ args: [String]) -> Int32 {
-        if args.first == "unlock" { return unlock(Array(args.dropFirst())) }
-        guard let cmd = args.first, cmd.hasPrefix("optim") else { print(usage); return 0 }
+        if args.first?.lowercased() == "unlock" { return unlock(Array(args.dropFirst())) }
+        guard let cmd = args.first?.lowercased(), cmd.hasPrefix("optim") else { print(usage); return 0 }
         var o = Options()
         var files: [String] = []
         var copy = false
@@ -45,15 +47,27 @@ enum CLI {
             let a = args[i]
             switch a {
             case "-a", "--aggressive": o.aggressive = true
-            case "-d", "--downscale": o.downscale = next().flatMap(Double.init)
-            case "-c", "--convert": o.convert = next()
+            case "-d", "--downscale":
+                guard let d = next().flatMap(Double.init), d > 0, d < 1 else { fputs("invalid --downscale (try 0.5)\n", stderr); return 2 }
+                o.downscale = d
+            case "-c", "--convert":
+                guard let c = next(), (Options.imageTargets + Options.videoTargets).contains(normExt(c)) else {
+                    fputs("invalid --convert (see squeeze --help)\n", stderr); return 2
+                }
+                o.convert = c
             case "--crop":
                 guard let c = next().flatMap(CropSpec.parse) else { fputs("invalid --crop\n", stderr); return 2 }
                 o.crop = c
             case "--remove-audio": o.removeAudio = true
+            case "--extract-audio": if o.extractAudio == nil { o.extractAudio = "m4a" }
+            case "--mp3": o.extractAudio = "mp3"
             case "--remove-bg": o.removeBackground = true
-            case "--speed": o.speed = next().flatMap(Double.init)
-            case "--fps": o.maxFPS = next().flatMap(Int.init)
+            case "--speed":
+                guard let s = next().flatMap(Double.init), Options.speeds.contains(s) else { fputs("invalid --speed (0.1 to 100)\n", stderr); return 2 }
+                o.speed = s
+            case "--fps":
+                guard let f = next().flatMap(Int.init), f > 0 else { fputs("invalid --fps (try 30)\n", stderr); return 2 }
+                o.maxFPS = f
             case "-t", "--target":
                 guard let t = next().flatMap(TargetPreset.parse) else { fputs("invalid --target (try 10MB)\n", stderr); return 2 }
                 o.targetBytes = t
@@ -74,10 +88,11 @@ enum CLI {
         var urls: [URL] = []
         for f in files {
             let url = URL(fileURLWithPath: (f as NSString).expandingTildeInPath).standardizedFileURL
-            if url.isDirectoryOnDisk { urls += Batches.collect([url]) }
+            if url.isDirectoryOnDisk { urls += Batches.collect([url], for: o) }
             else if MediaKind.of(url) != nil { urls.append(url) }
             else { print("skip  \(f): unsupported type") }
         }
+        if urls.isEmpty && o.extractAudio != nil { print("No videos found."); return 0 }
         if urls.isEmpty { print("Nothing new to optimise (files Squeeze already optimised are skipped)."); return 0 }
         var saved: Int64 = 0
         for url in urls {
@@ -90,6 +105,9 @@ enum CLI {
             }
             done.wait()
             switch it.status {
+            case .done where it.options.extractAudio != nil:
+                print("done  \(it.output.path) (\(formatBytes(it.newSize)))")
+                last = it.output
             case .done:
                 let pct = Int((it.savedFraction * 100).rounded())
                 print("done  \(it.output.path): \(formatBytes(it.oldSize)) → \(formatBytes(it.newSize)) (\(pct >= 0 ? "−" : "+")\(abs(pct))%)")
@@ -104,7 +122,7 @@ enum CLI {
             default: break
             }
         }
-        if urls.count > 1 { print("\n\(urls.count) files, saved \(formatBytes(max(0, saved)))") }
+        if urls.count > 1 && o.extractAudio == nil { print("\n\(urls.count) files, saved \(formatBytes(max(0, saved)))") }
         if copy, let last { Clipboard.write(last) }
         return failures == 0 ? 0 : 1
     }

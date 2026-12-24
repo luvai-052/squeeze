@@ -4,10 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"; mkdir -p build
 
-if ! swift build -c release --arch arm64 > build/compile.log 2>&1; then
+# The Mac's real architecture, also from a shell running under Rosetta
+ARCH=x86_64; [[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" == 1 ]] && ARCH=arm64
+
+if ! swift build -c release --arch $ARCH > build/compile.log 2>&1; then
   grep -E "error:" build/compile.log | sort -u; echo "build failed"; exit 1
 fi
-BIN="$(swift build -c release --arch arm64 --show-bin-path)/Squeeze"
+BIN="$(swift build -c release --arch $ARCH --show-bin-path)/Squeeze"
 [[ -x $BIN ]] || { echo "build failed"; exit 1; }
 
 APP=build/Squeeze.app
@@ -44,8 +47,8 @@ cat > $APP/Contents/Info.plist <<'PLIST'
   <key>CFBundleExecutable</key><string>Squeeze</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.5.0</string>
-  <key>CFBundleVersion</key><string>18</string>
+  <key>CFBundleShortVersionString</key><string>1.6.0</string>
+  <key>CFBundleVersion</key><string>19</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -60,7 +63,7 @@ cat > $APP/Contents/Info.plist <<'PLIST'
     <key>CFBundleTypeName</key><string>Media</string>
     <key>CFBundleTypeRole</key><string>Editor</string>
     <key>LSHandlerRank</key><string>Alternate</string>
-    <key>LSItemContentTypes</key><array><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
+    <key>LSItemContentTypes</key><array><string>public.image</string><string>public.movie</string><string>public.audio</string><string>com.adobe.pdf</string></array>
   </dict></array>
   <key>NSServices</key>
   <array>
@@ -68,13 +71,13 @@ cat > $APP/Contents/Info.plist <<'PLIST'
       <key>NSMenuItem</key><dict><key>default</key><string>Optimise with Squeeze</string></dict>
       <key>NSMessage</key><string>optimiseFiles</string>
       <key>NSRequiredContext</key><dict/>
-      <key>NSSendFileTypes</key><array><string>public.folder</string><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
+      <key>NSSendFileTypes</key><array><string>public.folder</string><string>public.image</string><string>public.movie</string><string>public.audio</string><string>com.adobe.pdf</string></array>
     </dict>
     <dict>
       <key>NSMenuItem</key><dict><key>default</key><string>Optimise Aggressively with Squeeze</string></dict>
       <key>NSMessage</key><string>optimiseFilesAggressive</string>
       <key>NSRequiredContext</key><dict/>
-      <key>NSSendFileTypes</key><array><string>public.folder</string><string>public.image</string><string>public.movie</string><string>com.adobe.pdf</string></array>
+      <key>NSSendFileTypes</key><array><string>public.folder</string><string>public.image</string><string>public.movie</string><string>public.audio</string><string>com.adobe.pdf</string></array>
     </dict>
     <dict>
       <key>NSMenuItem</key><dict><key>default</key><string>Downscale 50% with Squeeze</string></dict>

@@ -7,6 +7,12 @@ import UniformTypeIdentifiers
 // MARK: - Clipboard
 
 enum Clipboard {
+    /// Media files copied in Finder (empty for copied images and text)
+    static func mediaFiles() -> [URL] {
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { MediaKind.of($0) != nil }
+    }
+
     static let marker = NSPasteboard.PasteboardType("local.squeeze.optimised")
 
     static func write(_ url: URL) {
@@ -30,8 +36,8 @@ enum Clipboard {
 }
 
 /// NSPasteboard has no change notification, so we compare `changeCount` (a plain integer
-/// read – no data is touched) once a second. The timer has a generous tolerance so macOS
-/// can coalesce it with other wake-ups; measured cost is effectively zero.
+/// read – no data is touched). See `schedule()` for how often. The timer has a generous tolerance
+/// so macOS can coalesce it with other wake-ups; measured cost is effectively zero.
 final class ClipboardWatcher {
     private var timer: Timer?
     private var lastCount = NSPasteboard.general.changeCount
@@ -143,7 +149,7 @@ final class FolderWatcher {
             guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue else { continue }
             map[p, default: []].insert(c.kind)
         }
-        kinds = map
+        queue.sync { kinds = map }   // read by event() on this queue
         guard !map.isEmpty else { return }
 
         var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
@@ -323,7 +329,10 @@ final class DragWatcher {
             if shown {
                 shown = false
                 // let the drop land before hiding
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.onDragEnd?() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    // unless another drag has already brought the drop zone back
+                    if self?.shown == false { self?.onDragEnd?() }
+                }
             }
         default: break
         }

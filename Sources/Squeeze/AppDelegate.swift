@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
 
+        Updater.shared.start()
         applyConfig(force: true)
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.prefsDebounce?.cancel()
@@ -138,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func handleUpdate(_ item: Item) {
         Batches.shared.update(item)
+        Usage.record(item)
         if item.batch == nil { HUD.shared.update(item) }
         updateIcon()
         if let p = item.post, p.copyToClipboard, item.status == .done || item.status == .unchanged {
@@ -151,7 +153,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard item.status == .done, item.batch == nil else { return }
-        if item.source == .clipboard || Prefs.autoCopy { Clipboard.write(item.output) }
+        // Don't overwrite something the user copied while this was running
+        let pb = NSPasteboard.general
+        let ours = item.source == .clipboard
+            && (pb.changeCount == item.clipboardCount || pb.types?.contains(Clipboard.marker) == true)
+        if ours || Prefs.autoCopy { Clipboard.write(item.output) }
     }
 
     private func restoreLast() {
@@ -226,6 +232,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Menu is built only when opened – nothing updates in the background.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if Updater.shared.installing {
+            let i = NSMenuItem(title: "Updating Squeeze…", action: nil, keyEquivalent: "")
+            i.isEnabled = false
+            menu.addItem(i)
+            menu.addItem(.separator())
+        } else if let u = Updater.shared.available {
+            add(menu, "Update to Squeeze \(u.version)…", #selector(menuUpdate))
+            menu.addItem(.separator())
+        }
         let saved = Int64(Prefs.d.integer(forKey: K.savedBytes))
         let count = Prefs.d.integer(forKey: K.optimisedCount)
         let header = NSMenuItem(title: "Saved \(formatBytes(saved)) across \(count) files", action: nil, keyEquivalent: "")
@@ -256,7 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !Prefs.paused && Power.shouldDeferAutomatic() {
             let imagesToo = Power.shouldDeferAutomatic(.image)
-            let i = NSMenuItem(title: imagesToo ? "Waiting – battery / thermal limits" : "Low Power Mode – videos & PDFs deferred",
+            let i = NSMenuItem(title: imagesToo ? "Waiting – battery / thermal limits" : "Low Power Mode – only images are optimised",
                                action: nil, keyEquivalent: "")
             i.isEnabled = false
             menu.addItem(i)
@@ -291,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
             let sub = NSMenu()
             for it in recent {
-                let pct = it.status == .done ? " (−\(Int((it.savedFraction * 100).rounded()))%)" : ""
+                let pct = it.status == .done && !it.options.keepsOriginal ? " (\(it.changeText))" : ""
                 let mi = NSMenuItem(title: it.output.lastPathComponent + pct, action: #selector(menuReveal(_:)), keyEquivalent: "")
                 mi.representedObject = it.output
                 mi.target = self
@@ -304,6 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         add(menu, "About Squeeze", #selector(menuAbout))
+        if UpdateConfig.enabled { add(menu, "Check for updates…", #selector(menuCheckUpdates)) }
         add(menu, "More apps at luvai.dev…", #selector(menuMakerSite))
         let s = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         s.target = self
@@ -317,6 +333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(i)
     }
 
+    @objc private func menuUpdate() { if let u = Updater.shared.available { Updater.shared.offer(u) } }
+    @objc private func menuCheckUpdates() { Updater.shared.checkNow() }
     @objc private func menuTogglePause() { togglePause() }
     @objc private func menuMakerSite() { NSWorkspace.shared.open(makerURL) }
     @objc private func menuAbout() {
@@ -365,7 +383,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         p.canChooseFiles = false
         p.allowsMultipleSelection = true
         p.prompt = "Optimise"
-        p.message = "Every image, video and PDF inside (including subfolders) will be optimised in place. Originals are backed up."
+        p.message = "Every image, video, audio file and PDF inside (including subfolders) will be optimised in place."
+            + (Prefs.backups ? " Originals are backed up." : " Backups are off, so originals can't be restored.")
         NSApp.activate()
         guard p.runModal() == .OK else { return }
         Batches.shared.start(p.urls, options: o)
@@ -424,8 +443,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for url in urls where url.scheme == "squeeze" { handleURL(url) }
     }
 
-    /// squeeze://optimise?path=/a.png&path=/b.mov&aggressive=1&downscale=0.5&convert=jpg&crop=16:9&remove-bg=1
-    /// squeeze://clipboard?aggressive=1   squeeze://pause   squeeze://resume
     /// Asks before a link changes files. "Always allow" is remembered (for Shortcuts).
     private func confirmLink(_ paths: [URL], _ o: Options) -> Bool {
         if Prefs.d.bool(forKey: K.trustLinks) { return true }
@@ -436,6 +453,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let d = o.downscale { what.append("downscale to \(Int(d * 100))%") }
         if let c = o.convert { what.append("convert to \(c.uppercased())") }
         if o.crop != nil { what.append("crop") }
+        if let e = o.extractAudio { what.append("extract audio as \(e.uppercased())") }
+        if o.removeAudio { what.append("remove audio") }
+        if o.speed != nil { what.append("change speed") }
+        if o.maxFPS != nil { what.append("limit frame rate") }
         if o.targetBytes != nil { what.append("fit under a size") }
         if o.removeBackground { what.append("remove background") }
         let a = NSAlert()
@@ -453,16 +474,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return ok
     }
 
+    /// squeeze://optimise?path=/a.png&path=/b.mov&aggressive=1&downscale=0.5&convert=jpg&crop=16:9&remove-bg=1&extract-audio=m4a
+    /// squeeze://clipboard?aggressive=1   squeeze://pause   squeeze://resume
     private func handleURL(_ url: URL) {
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let q = comps?.queryItems ?? []
         func v(_ k: String) -> String? { q.first { $0.name == k }?.value }
         var o = Options()
         o.aggressive = ["1", "true", "yes"].contains(v("aggressive") ?? "")
-        o.downscale = v("downscale").flatMap(Double.init)
+        o.downscale = v("downscale").flatMap(Double.init).flatMap { $0 > 0 && $0 < 1 ? $0 : nil }
         o.convert = v("convert")
         o.crop = v("crop").flatMap(CropSpec.parse)
         o.removeAudio = ["1", "true", "yes"].contains(v("removeAudio") ?? v("remove-audio") ?? "")
+        o.extractAudio = v("extract-audio").map { Options.audioTargets.contains($0.lowercased()) ? $0.lowercased() : "m4a" }
         o.speed = v("speed").flatMap(Double.init)
         o.maxFPS = v("fps").flatMap(Int.init)
         o.targetBytes = v("target").flatMap(TargetPreset.parse)
@@ -477,7 +501,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Any web page or app can open a squeeze:// link, so a link never changes files
             // without the user saying yes (once, or always for Shortcuts).
             if !paths.isEmpty && confirmLink(paths, o) { AppDelegate.route(paths, o) }
-        case "clipboard": clipboard.optimiseNow(o)
+        case "clipboard":
+            // files copied in Finder are changed in place, so the same question applies
+            let files = Clipboard.mediaFiles()
+            if files.isEmpty || confirmLink(files, o) { clipboard.optimiseNow(o) }
         case "settings":
             if let p = v("pane").flatMap(Pane.init(rawValue:)) { SettingsModel.shared.pane = p }
             if v("rule") == "first" { SettingsModel.shared.openRule = RulesStore.shared.rules.first?.id }
@@ -517,7 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "hud":      // debug: squeeze://hud?out=/x.png renders the result cards
             if debug, let out = v("out") { HUD.shared.snapshot(to: out) }
         case "pause":    // squeeze://pause, or squeeze://pause?hours=8
-            Prefs.pause(hours: v("hours").flatMap(Double.init).flatMap { $0 > 0 ? $0 : nil }); applyConfig(force: true)
+            Prefs.pause(hours: v("hours").flatMap(Double.init).flatMap { $0 > 0 && $0 <= 24 * 366 ? $0 : nil }); applyConfig(force: true)
         case "resume": Prefs.paused = false; applyConfig(force: true)
         default: break
         }
