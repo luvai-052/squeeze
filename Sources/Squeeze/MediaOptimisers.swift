@@ -7,7 +7,7 @@ import PDFKit
 enum VideoOptimiser {
     struct Info { var hasVideo = false; var fps: Double = 0; var hasAudio = true; var width = 0; var height = 0; var duration: Double = 0
         /// Filled in by ffmpegInfo only
-        var audioCodec = "", audioMono = false
+        var audioCodec = "", videoCodec = "", audioMono = false
     }
 
     static func info(_ url: URL) -> Info {
@@ -50,6 +50,7 @@ enum VideoOptimiser {
             }
             if line.contains("Video:"), !line.contains("attached pic"), !info.hasVideo {
                 info.hasVideo = true
+                if let m = line.firstMatch(of: #/Video: (\w+)/#) { info.videoCodec = String(m.1) }
                 if let m = line.firstMatch(of: #/, (\d+)x(\d+)/#) { info.width = Int(m.1) ?? 0; info.height = Int(m.2) ?? 0 }
                 if let m = line.firstMatch(of: #/([\d.]+) fps/#) { info.fps = Double(m.1) ?? 0 }
             }

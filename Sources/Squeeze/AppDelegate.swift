@@ -311,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Optimise files…", #selector(menuOpenFiles))
         add(menu, "Optimise files aggressively…", #selector(menuOpenFilesAggressive))
         add(menu, "Optimise a whole folder…", #selector(menuOpenFolder))
+        add(menu, "Trim or join videos…", #selector(menuVideoTools))
         add(menu, "PDF tools…", #selector(menuPDFTools))
         add(menu, "Remove PDF password…", #selector(menuRemovePassword))
         if let b = Batches.shared.active, !b.isDone {
@@ -379,6 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func menuOpenFiles() { pickFiles(Options()) }
     @objc private func menuOpenFilesAggressive() { pickFiles(Options(aggressive: true)) }
     @objc private func menuOpenFolder() { pickFolder(Options()) }
+    @objc private func menuVideoTools() { VideoWindow.show() }
     @objc private func menuPDFTools() { PDFWindow.show() }
     @objc private func menuRemovePassword() {
         let p = NSOpenPanel()
@@ -543,7 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DropZone.shared.show(paths)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 DropZone.shared.snapshot(to: dir + "/drop.png")
-                DropZone.shared.model.showingMore = true
+                DropZone.shared.model.page = .more
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                     DropZone.shared.snapshot(to: dir + "/drop-more.png"); DropZone.shared.hide()
                     HUD.shared.snapshot(to: dir + "/hud.png")
@@ -553,10 +555,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let paths = q.filter { $0.name == "path" }.compactMap(\.value)
                 .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             DispatchQueue.main.async { PDFUnlocker.prompt(paths) }
-        case "pdf":      // squeeze://pdf?path=/a.pdf&path=/b.jpg opens them in the PDF window; nothing is changed
+        case "pdf", "video":   // squeeze://pdf?path=/a.pdf&path=/b.jpg opens them in the PDF or video window; nothing is changed
             let paths = q.filter { $0.name == "path" }.compactMap(\.value)
                 .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            DispatchQueue.main.async { PDFWindow.show(paths) }
+            let video = url.host?.lowercased() == "video"
+            DispatchQueue.main.async { if video { VideoWindow.show(paths) } else { PDFWindow.show(paths) } }
         case "cancel":   // squeeze://cancel stops every queued and running job, leaving the files as they were
             for it in Engine.shared.recent where it.status == .working { Engine.shared.cancel(it.id) }
         case "remove-bg":   // squeeze://remove-bg cuts out the newest finished image card (same as its menu item)
@@ -585,6 +588,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func downscaleFiles(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         serviceFiles(pboard, Options(downscale: 0.5))
+    }
+
+    @objc func openInVideoTools(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        DispatchQueue.main.async { VideoWindow.show(urls) }
     }
 
     @objc func openInPDFTools(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {

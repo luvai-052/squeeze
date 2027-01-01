@@ -47,8 +47,8 @@ cat > $APP/Contents/Info.plist <<'PLIST'
   <key>CFBundleExecutable</key><string>Squeeze</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.7.0</string>
-  <key>CFBundleVersion</key><string>20</string>
+  <key>CFBundleShortVersionString</key><string>1.8.0</string>
+  <key>CFBundleVersion</key><string>21</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -90,6 +90,12 @@ cat > $APP/Contents/Info.plist <<'PLIST'
       <key>NSMessage</key><string>openInPDFTools</string>
       <key>NSRequiredContext</key><dict/>
       <key>NSSendFileTypes</key><array><string>com.adobe.pdf</string><string>public.image</string></array>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Trim or Join Videos with Squeeze</string></dict>
+      <key>NSMessage</key><string>openInVideoTools</string>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSSendFileTypes</key><array><string>public.movie</string></array>
     </dict>
   </array>
 </dict>

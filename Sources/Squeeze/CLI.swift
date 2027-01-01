@@ -1,7 +1,8 @@
+import AVFoundation
 import AppKit
 
 enum CLI {
-    static let commands: Set<String> = ["optimise", "optimize", "unlock", "pdf", "help", "--help", "-h"]
+    static let commands: Set<String> = ["optimise", "optimize", "unlock", "pdf", "video", "help", "--help", "-h"]
 
     static let usage = """
     Squeeze – optimise images, videos, audio and PDFs
@@ -18,6 +19,11 @@ enum CLI {
       squeeze pdf jpg <file.pdf>    save every page as a picture (or: pdf png)
                                     Split files and pictures go next to the PDF. An
                                     existing out.pdf is never replaced.
+      squeeze video trim <video> [--from 0:05] [--to 1:20] [--exact] [-o out.mp4]
+      squeeze video join <videos…> -o out.mp4 [--exact]
+                                    Quick and lossless when the frames can be copied,
+                                    which may start a clip a moment early. --exact
+                                    cuts on the spot by re-encoding.
 
     OPTIONS
       -a, --aggressive        stronger lossy compression
@@ -43,6 +49,7 @@ enum CLI {
     static func main(_ args: [String]) -> Int32 {
         if args.first?.lowercased() == "unlock" { return unlock(Array(args.dropFirst())) }
         if args.first?.lowercased() == "pdf" { return pdf(Array(args.dropFirst())) }
+        if args.first?.lowercased() == "video" { return video(Array(args.dropFirst())) }
         guard let cmd = args.first?.lowercased(), cmd.hasPrefix("optim") else { print(usage); return 0 }
         var o = Options()
         var files: [String] = []
@@ -231,6 +238,53 @@ enum CLI {
                 }
             default: return bad("unknown command “pdf \(cmd)” (see squeeze --help)")
             }
+            return 0
+        } catch { print("fail  \(error.localizedDescription)"); return 1 }
+    }
+
+    static func video(_ args: [String]) -> Int32 {
+        func bad(_ m: String) -> Int32 { fputs(m + "\n", stderr); return 2 }
+        func file(_ s: String) -> URL { URL(fileURLWithPath: (s as NSString).expandingTildeInPath).standardizedFileURL }
+        guard let cmd = args.first else { print(usage); return 2 }
+        var files: [String] = [], out: String?, from: Double?, to: Double?, exact = false
+        var i = 1
+        while i < args.count {
+            let a = args[i]
+            if ["-o", "--from", "--to"].contains(a) {
+                i += 1
+                guard i < args.count else { return bad("\(a) needs a value") }
+                if a == "-o" { out = args[i] } else {
+                    guard let t = VideoTools.seconds(args[i]) else { return bad("invalid \(a) (try 1:20)") }
+                    if a == "--from" { from = t } else { to = t }
+                }
+            } else if a == "--exact" { exact = true
+            } else if a.hasPrefix("-") { return bad("unknown option \(a)") } else { files.append(a) }
+            i += 1
+        }
+        Tools.refresh()
+        do {
+            var clips: [Clip], name: String
+            switch cmd {
+            case "trim":
+                guard files.count == 1, from != nil || to != nil else { return bad("usage: squeeze video trim <video> [--from 0:05] [--to 1:20] [--exact] [-o out.mp4]") }
+                var c = Clip(try VideoSource(file(files[0])))
+                let begin = c.start, whole = c.length
+                if let from { c.start = begin + CMTime(seconds: from, preferredTimescale: 60_000) }
+                if let to, to < whole { c.end = begin + CMTime(seconds: to, preferredTimescale: 60_000) }
+                guard c.length >= VideoTools.shortest else { return bad("nothing left to keep: this video is \(VideoTools.clock(whole)) long") }
+                clips = [c]; name = c.source.name + " trimmed"
+            case "join":
+                guard files.count > 1, out != nil else { return bad("usage: squeeze video join <videos…> -o out.mp4 [--exact]") }
+                clips = try files.map { Clip(try VideoSource(file($0))) }; name = "Joined"
+            default: return bad("unknown command “video \(cmd)” (see squeeze --help)")
+            }
+            let plan = VideoTools.plan(clips, exact: exact)
+            let wanted = out.map(file) ?? file(files[0]).deletingLastPathComponent().appendingPathComponent(name)
+            let base = ["mp4", "mov"].contains(wanted.pathExtension.lowercased()) ? wanted.deletingPathExtension() : wanted
+            let dest = Engine.unique(base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + "." + plan.ext))
+            try VideoTools.save(plan, to: dest)
+            print("done  \(dest.path) (\(plan.copies ? "copied without loss" : "re-encoded"))")
+            if let e = plan.early.max(), e > 0.05 { print("      starts up to \(String(format: "%.1f", e)) s early; add --exact to cut on the spot") }
             return 0
         } catch { print("fail  \(error.localizedDescription)"); return 1 }
     }

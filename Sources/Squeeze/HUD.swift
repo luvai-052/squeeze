@@ -413,6 +413,7 @@ struct ActionBar: View {
                 }
                 if item.kind == .video {
                     Divider()
+                    if item.status != .working { Button("Trim…") { VideoWindow.show([item.output]) } }
                     if Tools.ffmpeg != nil {
                         Menu("Extract audio") {
                             Button("M4A (original quality)") { Engine.shared.extractAudio(from: item.id, as: "m4a") }
@@ -476,8 +477,9 @@ struct DropAction: Identifiable {
     var caption: String? = nil
     let symbol: String
     var options = Options()
-    /// Opens the PDF window with the files instead of running a job
-    var opensPages = false
+    /// What dropping here does, if it isn't a job with these options
+    enum Opens { case pages, clips, sizes }
+    var opens: Opens? = nil
 }
 
 /// What's being dragged decides which tiles show. The common ones fit a 3×2 square;
@@ -485,11 +487,13 @@ struct DropAction: Identifiable {
 final class DropModel: ObservableObject {
     @Published var primary: [DropAction] = []
     @Published var more: [DropAction] = []
-    @Published var showingMore = false
+    enum Page { case main, more, sizes }
+    @Published var page = Page.main
+    @Published var sizes: [DropAction] = []
     @Published var heading = "Drop to optimise"
 
     func configure(_ urls: [URL]) {
-        showingMore = false
+        page = .main
         let kinds = Set(urls.compactMap { MediaKind.of($0) })
         let hasFolder = urls.contains { $0.isDirectoryOnDisk }
         let exts = Set(urls.map { normExt($0.pathExtension) })
@@ -500,13 +504,13 @@ final class DropModel: ObservableObject {
         let aggressive = a("Aggressive", "bolt.fill") { $0.aggressive = true }
         let half = a("Downscale", "arrow.down.right.and.arrow.up.left") { $0.downscale = 0.5 }
         let half2 = DropAction(title: half.title, caption: "50%", symbol: half.symbol, options: half.options)
-        let fits = TargetPreset.all.map { t -> DropAction in
+        sizes = TargetPreset.all.map { t -> DropAction in
             var o = Options(); o.targetBytes = t.bytes
             return DropAction(title: t.title, caption: "\(t.mb.formatted()) MB", symbol: t.symbol, options: o)
         }
-        let discord = fits[0], others = Array(fits.dropFirst())
+        let fit = DropAction(title: "Fit under…", caption: "Pick a size", symbol: "gauge.with.dots.needle.33percent", opens: .sizes)
 
-        let toPDF = DropAction(title: "To PDF", caption: urls.count == 1 ? nil : "One file", symbol: "doc.badge.plus", opensPages: true)
+        let toPDF = DropAction(title: "To PDF", caption: urls.count == 1 ? nil : "One file", symbol: "doc.badge.plus", opens: .pages)
 
         let count = urls.count
         func noun(_ one: String) -> String { count == 1 ? "1 \(one)" : "\(count) \(one)s" }
@@ -517,9 +521,8 @@ final class DropModel: ObservableObject {
             let allJPEG = exts.isSubset(of: ["jpg"])
             let cutout = DropAction(title: "Remove BG", caption: "Keeps original", symbol: "person.and.background.dotted",
                                     options: { var o = Options(); o.removeBackground = true; return o }())
-            primary = [optimise, aggressive, half2, cutout, discord]
-            // "Back" and five actions fill the panel; the custom size is still under Fit under on the card
-            more = Array(([toPDF] + (allJPEG ? [toHEIC] : [toJPEG, toHEIC]) + others).prefix(5))
+            primary = [optimise, aggressive, half2, cutout, toPDF]
+            more = (allJPEG ? [toHEIC] : [toJPEG, toHEIC]) + [fit]
         } else if !hasFolder && kinds == [.video] {
             heading = "Drop \(noun("video"))"
             let mute = a("Mute", "speaker.slash.fill") { $0.removeAudio = true }
@@ -527,30 +530,30 @@ final class DropModel: ObservableObject {
             let toGIF = a("To GIF", "sparkles.tv") { $0.convert = "gif" }
             let sound = DropAction(title: "Extract audio", caption: "Keeps video", symbol: "waveform",
                                    options: { var o = Options(); o.extractAudio = "m4a"; return o }())
-            primary = [optimise, aggressive, half2, mute, discord]
-            // "Back" and five actions fill the panel. The custom size gives way to "To MP4";
-            // it's still under Fit under on the card.
-            more = Array(([sound] + (exts.isSubset(of: ["mp4"]) ? [] : [toMP4]) + [toGIF] + others).prefix(5))
+            let cut = count == 1 ? DropAction(title: "Trim", caption: "Cut or split", symbol: "timeline.selection", opens: .clips)
+                : DropAction(title: "Join", caption: "Into one video", symbol: "film.stack", opens: .clips)
+            primary = [optimise, aggressive, cut, half2, sound]
+            more = [mute] + (exts.isSubset(of: ["mp4"]) ? [] : [toMP4]) + [toGIF, fit]
         } else if !hasFolder && kinds == [.pdf] {
             heading = "Drop \(noun("PDF"))"
             let unlock = DropAction(title: "Unlock", caption: "Keeps original", symbol: "lock.open",
                                     options: { var o = Options(); o.removePassword = true; return o }())
-            let edit = count == 1 ? DropAction(title: "Edit pages", caption: "Sort, rotate", symbol: "square.grid.2x2", opensPages: true)
-                : DropAction(title: "Combine", caption: "Into one PDF", symbol: "doc.on.doc", opensPages: true)
+            let edit = count == 1 ? DropAction(title: "Edit pages", caption: "Sort, rotate", symbol: "square.grid.2x2", opens: .pages)
+                : DropAction(title: "Combine", caption: "Into one PDF", symbol: "doc.on.doc", opens: .pages)
             func pages(_ title: String, _ sym: String, _ to: String) -> DropAction {
                 DropAction(title: title, caption: "Every page", symbol: sym, options: { var o = Options(); o.pages = to; return o }())
             }
             primary = [optimise, aggressive, edit, pages("To JPG", "photo.on.rectangle", "jpg"), unlock]
-            more = [pages("Split", "scissors", "split"), discord] + others
+            more = [pages("Split", "scissors", "split"), fit]
         } else if !hasFolder && kinds == [.audio] {
             heading = count == 1 ? "Drop 1 audio file" : "Drop \(count) audio files"
-            primary = [optimise, aggressive, discord] + others.prefix(3)
-            more = Array(others.dropFirst(3))
+            primary = [optimise, aggressive, fit]
+            more = []
         } else {
             heading = hasFolder ? (count == 1 ? "Drop folder" : "Drop \(count) items") : "Drop \(noun("file"))"
-            primary = [optimise, aggressive, half2, discord, fits[2]]
-            more = [fits[1], fits[3]]
-            if !hasFolder && kinds == [.pdf, .image] { more.insert(DropAction(title: "Combine", caption: "Into one PDF", symbol: "doc.on.doc", opensPages: true), at: 0) }
+            primary = [optimise, aggressive, half2, fit]
+            more = []
+            if !hasFolder && kinds == [.pdf, .image] { primary.insert(DropAction(title: "Combine", caption: "Into one PDF", symbol: "doc.on.doc", opens: .pages), at: 2) }
         }
         // Not worth a "More" tile for a single extra action
         if more.count == 1 { primary.append(more.removeFirst()) }
@@ -596,21 +599,19 @@ struct DropZoneView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(model.showingMore ? "More actions" : model.heading)
+            Text(model.page == .main ? model.heading : model.page == .more ? "More actions" : "Fit under a size")
                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 .padding(.leading, 2)
             LazyVGrid(columns: columns, spacing: 6) {
-                if model.showingMore {
-                    FlipTile(title: "Back", symbol: "chevron.left") { model.showingMore = false }
-                    ForEach(model.more) { DropTile(action: $0) }
-                } else {
-                    ForEach(model.primary) { DropTile(action: $0) }
-                    if !model.more.isEmpty {
-                        FlipTile(title: "More", symbol: "ellipsis") { model.showingMore = true }
-                    }
+                if model.page != .main { FlipTile(title: "Back", symbol: "chevron.left") { model.page = .main } }
+                ForEach(model.page == .main ? model.primary : model.page == .more ? model.more : model.sizes) { a in
+                    if a.opens == .sizes {
+                        FlipTile(title: a.title, caption: a.caption, symbol: a.symbol) { model.page = .sizes }
+                    } else { DropTile(action: a) }
                 }
+                if model.page == .main && !model.more.isEmpty { FlipTile(title: "More", symbol: "ellipsis") { model.page = .more } }
             }
-            .animation(.easeOut(duration: 0.15), value: model.showingMore)
+            .animation(.easeOut(duration: 0.15), value: model.page)
             Spacer(minLength: 0)
         }
         .padding(10)
@@ -643,13 +644,14 @@ private struct TileFace: View {
 /// like Finder folders). Clicking works too when nothing is being dragged.
 struct FlipTile: View {
     let title: String
+    var caption: String? = nil
     let symbol: String
     let flip: () -> Void
     private let targeted = State(initialValue: false)
     private let pending = State<DispatchWorkItem?>(initialValue: nil)
 
     var body: some View {
-        TileFace(title: title, symbol: symbol, lit: targeted.wrappedValue)
+        TileFace(title: title, caption: caption, symbol: symbol, lit: targeted.wrappedValue)
             .contentShape(Rectangle())
             .onTapGesture(perform: flip)
             .onDrop(of: [.fileURL], isTargeted: Binding(get: { targeted.wrappedValue }, set: { on in
@@ -682,7 +684,11 @@ struct DropTile: View {
                 }
             }
             group.notify(queue: .main) {
-                if action.opensPages { PDFWindow.show(urls) } else { AppDelegate.route(urls, action.options) }
+                switch action.opens {
+                case .pages: PDFWindow.show(urls)
+                case .clips: VideoWindow.show(urls)
+                default: AppDelegate.route(urls, action.options)
+                }
             }
             return true
         }
