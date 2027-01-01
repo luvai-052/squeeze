@@ -5,11 +5,12 @@ Counts active Macs, shows usage, and offers updates to every copy of Squeeze. It
 ## Push an update
 
 1. Release the new version on GitHub as usual, and wait for the build to attach `Squeeze.zip`.
-2. Sign it and upload it to the server:
+2. Sign it, upload it and push it to everyone:
    ```bash
-   node server/release.mjs upload v1.6.0
+   node server/release.mjs push v1.7.0
    ```
-3. Open https://squeeze-api.luvai.dev and sign in with any name and the admin password. Press **Push to everyone…**, then confirm.
+
+To look at it first, use `upload` instead of `push`. Then open https://squeeze-api.luvai.dev, sign in with any name and the admin password, and press **Push to everyone…**.
 
 Macs with an older version find it within about 5 hours, or shortly after Squeeze is opened. People see a small card and choose when to update. **Stop offering it…** withdraws an update from Macs that haven't installed it. To fix a bad version, push a newer one: Squeeze never goes back to an older version.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Signs a GitHub release and uploads it to the update page, where it can be pushed. See README.md.
+// Signs a GitHub release, uploads it to the server and can push it to everyone. See README.md.
 import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,6 +23,20 @@ async function post(body) {
   if (!r.ok) fail(`Server said ${r.status}: ${text}`);
 }
 
+/** What the "Push to everyone" button does, then checks what a Mac on an older version is offered. */
+async function goLive(version) {
+  const r = await fetch(SERVER, {
+    method: "POST", redirect: "manual", body: new URLSearchParams({ action: "push", version }),
+    headers: { authorization: `Bearer ${readFileSync(TOKEN, "utf8").trim()}`, origin: new URL(SERVER).origin },
+  });
+  if (r.status !== 303) fail(`Couldn't push: server said ${r.status}: ${await r.text()}`);
+  // no "day" or "new", so this isn't counted as a Mac
+  const c = await fetch(`${SERVER}/v1/check`, { method: "POST", body: JSON.stringify({ version: "0.0.0" }) });
+  const offered = c.ok ? JSON.parse((await c.json()).update?.payload ?? "{}").version : undefined;
+  if (offered !== version) fail(`Pushed, but the server offers ${offered ?? "nothing"}. Check ${SERVER}`);
+  console.log(`Squeeze ${version} is live: every Mac with an older version will be offered it.`);
+}
+
 /** The release notes as plain text, short enough for the update window. */
 function plain(md) {
   const t = md.replace(/<[^>]+>/g, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^#+\s*/gm, "")
@@ -40,8 +54,8 @@ if (cmd === "keygen") {
   console.log(`Keys saved in ${DIR}. Back up release-key.pem: without it you can't send updates.\nPublic key: ${publicKey()}`);
 } else if (cmd === "public-key") {
   console.log(publicKey());
-} else if (cmd === "upload") {
-  if (!/^v\d+\.\d+\.\d+$/.test(tag ?? "")) fail("Usage: node release.mjs upload v1.2.3");
+} else if (cmd === "upload" || cmd === "push") {
+  if (!/^v\d+\.\d+\.\d+$/.test(tag ?? "")) fail(`Usage: node release.mjs ${cmd} v1.2.3`);
   const version = tag.slice(1), tmp = mkdtempSync(join(tmpdir(), "squeeze-"));
   try {
     run("gh", "release", "download", tag, "-R", REPO, "-p", "Squeeze.zip", "-D", tmp);
@@ -59,6 +73,7 @@ if (cmd === "keygen") {
       notes: plain(run("gh", "release", "view", tag, "-R", REPO, "--json", "body", "--jq", ".body")),
     });
     await post({ payload, sig: sign(null, Buffer.from(payload), createPrivateKey(readFileSync(KEY))).toString("base64") });
-    console.log(`Squeeze ${version} is ready. Push it at ${SERVER}`);
+    if (cmd === "push") await goLive(version);
+    else console.log(`Squeeze ${version} is ready. Push it at ${SERVER}`);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
-} else fail("Usage: node release.mjs keygen | public-key | upload v1.2.3");
+} else fail("Usage: node release.mjs keygen | public-key | upload v1.2.3 | push v1.2.3");
