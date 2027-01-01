@@ -51,7 +51,8 @@ struct PageRef: Identifiable, Equatable {
     let source: PageSource
     let index: Int
     var turn = 0        // degrees clockwise, on top of the page's own rotation
-    static func == (a: PageRef, b: PageRef) -> Bool { a.id == b.id && a.turn == b.turn }
+    var stamps: [Stamp] = []
+    static func == (a: PageRef, b: PageRef) -> Bool { a.id == b.id && a.turn == b.turn && a.stamps == b.stamps }
 }
 
 /// Combine, split, rotate and convert PDFs, entirely on this Mac.
@@ -61,6 +62,8 @@ enum PDFTools {
     static let exportDPI: CGFloat = 200
 
     // MARK: Building a PDF
+
+    private static var originals: UInt8 = 0
 
     /// A new document with just these pages. Links and bookmarks come along when the page
     /// they point to does. Pages left out aren't in the file at all, not merely hidden.
@@ -85,6 +88,12 @@ enum PDFTools {
             }
             placed[Key(doc: id, index: r.index)] = page
         }
+        // Before the bookmarks, so they point to the signed page
+        for r in refs where !r.stamps.isEmpty {
+            try JobProgress.check()
+            let key = Key(doc: ObjectIdentifier(r.source), index: r.index)
+            placed[key] = try stamped(placed[key]!, r.stamps)
+        }
         // Read before the pages move: afterwards a bookmark no longer knows its page number
         let outline = PDFOutline()
         for id in order {
@@ -104,8 +113,30 @@ enum PDFTools {
             else { a.page?.removeAnnotation(a) }
         }
         if outline.numberOfChildren > 0 { out.outlineRoot = outline }
+        // Form fields and notes still read from the original file while this is written
+        objc_setAssociatedObject(out, &originals, Array(docs.values), .OBJC_ASSOCIATION_RETAIN)
         if order.count == 1, let attrs = docs[order[0]]?.documentAttributes, MediaKind.of(refs[0].source.url) == .pdf { out.documentAttributes = attrs }
         return out
+    }
+
+    /// The page with the signature drawn into it, rather than laid on top where the next person
+    /// could drag it off. Links, form fields and notes stay as they were.
+    private static func stamped(_ page: PDFPage, _ stamps: [Stamp]) throws -> PDFPage {
+        let data = NSMutableData()
+        var box = page.bounds(for: .mediaBox)
+        guard let ref = page.pageRef, let consumer = CGDataConsumer(data: data), let c = CGContext(consumer: consumer, mediaBox: &box, nil) else { throw OptError("Couldn't sign the page") }
+        c.beginPage(mediaBox: &box)
+        c.saveGState()
+        c.drawPDFPage(ref)
+        c.restoreGState()
+        for s in stamps { s.draw(c) }
+        c.endPage()
+        c.closePDF()
+        guard let new = PDFDocument(data: data as Data)?.page(at: 0) else { throw OptError("Couldn't sign the page") }
+        new.setBounds(page.bounds(for: .cropBox), for: .cropBox)
+        new.rotation = page.rotation
+        for a in page.annotations { page.removeAnnotation(a); new.addAnnotation(a) }
+        return new
     }
 
     private static func copyOutline(_ from: PDFOutline, into to: PDFOutline, _ map: (PDFDestination) -> PDFDestination?) {
@@ -203,17 +234,17 @@ enum PDFTools {
             try autoreleasepool {
                 guard let page = r.source.preview.page(at: r.index) else { throw OptError("Can't read page \(i + 1)") }
                 let file = folder.appendingPathComponent(refs.count == 1 ? name : "\(name) \(pad(i + 1, refs.count))").appendingPathExtension(format)
-                try render(page, r.turn, format, file, dpi)
+                try render(page, r.turn, r.stamps, format, file, dpi)
             }
             JobProgress.current?.report(Double(i + 1) / Double(refs.count))
         }
     }
 
-    private static func render(_ page: PDFPage, _ turn: Int, _ format: String, _ file: URL, _ dpi: CGFloat) throws {
+    private static func render(_ page: PDFPage, _ turn: Int, _ stamps: [Stamp], _ format: String, _ file: URL, _ dpi: CGFloat) throws {
         // a poster-sized page would need gigabytes at full resolution
         let side = max(page.bounds(for: .cropBox).width, page.bounds(for: .cropBox).height)
         let scale = min(dpi / 72, 10_000 / max(1, side))
-        guard let img = draw(page, turn, scale: scale) else { throw OptError("Couldn't draw the page") }
+        guard let img = draw(page, turn, scale: scale, stamps: stamps) else { throw OptError("Couldn't draw the page") }
         let type = format == "png" ? UTType.png : .jpeg
         guard let d = CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, 1, nil) else { throw OptError("Couldn't write \(file.lastPathComponent)") }
         CGImageDestinationAddImage(d, img, [kCGImageDestinationLossyCompressionQuality: 0.85,
@@ -222,7 +253,7 @@ enum PDFTools {
     }
 
     /// The page as it looks on screen, on white.
-    static func draw(_ page: PDFPage, _ turn: Int, scale: CGFloat) -> CGImage? {
+    static func draw(_ page: PDFPage, _ turn: Int, scale: CGFloat, stamps: [Stamp] = []) -> CGImage? {
         let box = page.bounds(for: .cropBox)
         let own = ((page.rotation % 360) + 360) % 360
         let size = own % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
@@ -238,7 +269,11 @@ enum PDFTools {
         c.rotate(by: -CGFloat(turn) * .pi / 180)
         c.scaleBy(x: scale, y: scale)
         c.translateBy(x: -size.width / 2, y: -size.height / 2)
+        c.saveGState()
         page.draw(with: .cropBox, to: c)
+        c.restoreGState()
+        c.concatenate(PageShape(box, own).shown)
+        for s in stamps { s.draw(c) }
         return c.makeImage()
     }
 

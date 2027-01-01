@@ -10,6 +10,13 @@ final class PageModel: ObservableObject {
     @Published var selected: Set<UUID> = []
     @Published var busy: String?
     private(set) var revision = 0
+    /// The page being signed, the thing selected on it, and what the next click places
+    @Published var signing: UUID?
+    @Published var stamp: UUID?
+    @Published var armed: Stamp.Kind?
+    var shapes: [UUID: PageShape] = [:]
+    /// Go straight to signing once the file is open
+    var signFirst = false
     private var history: [[PageRef]] = []
     var unsaved = false { didSet { window?.isDocumentEdited = unsaved } }
     weak var window: NSWindow?
@@ -25,10 +32,14 @@ final class PageModel: ObservableObject {
     // MARK: Editing
 
     private func edit(_ change: () -> Void) {
-        history.append(pages)
-        if history.count > 50 { history.removeFirst() }
+        remember()
         change()
         selected.formIntersection(pages.map(\.id))
+    }
+
+    func remember() {
+        history.append(pages)
+        if history.count > 50 { history.removeFirst() }
         unsaved = true
     }
 
@@ -37,6 +48,7 @@ final class PageModel: ObservableObject {
         pages = last
         selected.formIntersection(pages.map(\.id))
         unsaved = canUndo
+        if signing != nil, signingIndex == nil { signing = nil }
     }
 
     func rotate(_ by: Int) {
@@ -88,6 +100,7 @@ final class PageModel: ObservableObject {
                     if first { self.pages = new; self.unsaved = files.count > 1 }   // nothing to undo to
                     else { self.edit { self.pages.insert(contentsOf: new, at: at) } }
                     self.window?.title = self.title
+                    if self.signFirst { self.signFirst = false; self.startSigning() }
                 }
                 if !problems.isEmpty { self.tell("Some files couldn't be added", problems.joined(separator: "\n")) }
             }
@@ -122,7 +135,7 @@ final class PageModel: ObservableObject {
         let p = NSSavePanel()
         p.allowedContentTypes = [.pdf]
         p.directoryURL = home.deletingLastPathComponent()
-        let suffix = protect ? " protected" : all ? (severalFiles ? "" : " edited") : " selected pages"
+        let suffix = protect ? " protected" : refs.contains { !$0.stamps.isEmpty } ? " signed" : all ? (severalFiles ? "" : " edited") : " selected pages"
         p.nameFieldStringValue = Engine.unique(home.deletingLastPathComponent().appendingPathComponent(baseName + suffix + ".pdf")).lastPathComponent
         guard p.runModal() == .OK, let dest = p.url else { return }
         run("Saving…") { try PDFTools.save(refs, to: dest, password: password); return dest } then: {
@@ -267,8 +280,9 @@ final class PDFWindow: NSObject, NSWindowDelegate {
 
     /// Each call gets its own window, so pages of unrelated files never end up mixed.
     @discardableResult
-    static func show(_ urls: [URL] = []) -> PDFWindow {
+    static func show(_ urls: [URL] = [], sign: Bool = false) -> PDFWindow {
         let c = PDFWindow()
+        c.model.signFirst = sign
         open.append(c)
         NSApp.activate(ignoringOtherApps: true)
         c.window.makeKeyAndOrderFront(nil)
@@ -311,10 +325,21 @@ struct PagesView: View {
     @ObservedObject var model: PageModel
 
     var body: some View {
+        // the grid stays underneath, so it keeps its place
+        ZStack {
+            pages.opacity(model.signing == nil ? 1 : 0).disabled(model.signing != nil)
+            if model.signing != nil { SignView(model: model).background(Color(nsColor: .windowBackgroundColor)) }
+        }
+        .frame(minWidth: 620, minHeight: 400)
+    }
+
+    private var pages: some View {
         VStack(spacing: 0) {
             HStack(spacing: Space.s) {
                 Button { model.pick() } label: { Label("Add files…", systemImage: "plus") }
                 Spacer()
+                Button { model.startSigning() } label: { Label("Sign", systemImage: "signature") }
+                    .help("Add your signature, initials, the date or text").disabled(model.pages.isEmpty)
                 tool("rotate.left", "Rotate left") { model.rotate(-90) }
                 tool("rotate.right", "Rotate right") { model.rotate(90) }
                 tool("trash", "Delete the selected pages") { model.deleteSelected() }.disabled(model.selected.isEmpty)
@@ -330,14 +355,13 @@ struct PagesView: View {
             Divider()
             bar.padding(.horizontal, Space.l).padding(.vertical, Space.m)
         }
-        .frame(minWidth: 620, minHeight: 400)
     }
 
     private var empty: some View {
         VStack(spacing: Space.s) {
             Image(systemName: "doc.on.doc").font(.system(size: 34)).foregroundStyle(.secondary)
             Text("Drop PDFs and images here").font(.system(size: 15, weight: .semibold))
-            Text("Combine, reorder, rotate, split or convert them.\nEverything happens on your Mac.")
+            Text("Combine, reorder, sign, split or convert them.\nEverything happens on your Mac.")
                 .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .allowsHitTesting(false)
@@ -448,13 +472,13 @@ struct PageGrid: NSViewRepresentable {
             let cell = v.makeItem(withIdentifier: PageCell.id, for: p) as! PageCell
             let ref = model.pages[p.item]
             cell.show(ref, number: p.item + 1, file: model.severalFiles ? ref.source.name : nil)
-            let key = "\(ref.id)|\(ref.turn)" as NSString
+            let key = "\(ref.id)|\(ref.turn)|\(ref.stamps.map { "\($0.id)\($0.center)\($0.size)\($0.text ?? "")" })" as NSString
             if let t = thumbs.object(forKey: key) { cell.picture.image = t; return cell }
             model.queue.async { [weak self, weak cell] in
                 // scrolled past while waiting: don't bother
                 guard DispatchQueue.main.sync(execute: { cell?.ref == ref }), let page = ref.source.preview.page(at: ref.index) else { return }
                 let box = page.bounds(for: .cropBox)
-                guard let img = PDFTools.draw(page, ref.turn, scale: 280 / max(1, box.width, box.height)) else { return }
+                guard let img = PDFTools.draw(page, ref.turn, scale: 280 / max(1, box.width, box.height), stamps: ref.stamps) else { return }
                 let t = NSImage(cgImage: img, size: NSSize(width: img.width / 2, height: img.height / 2))
                 DispatchQueue.main.async {
                     self?.thumbs.setObject(t, forKey: key)

@@ -376,6 +376,7 @@ struct ActionBar: View {
             Menu {
                 if item.kind == .pdf && item.pieces == nil && item.status != .working {
                     Button("Edit pages…") { PDFWindow.show([item.output]) }
+                    Button("Sign…") { PDFWindow.show([item.output], sign: true) }
                     Menu("Save pages as") {
                         Button("JPG images") { Engine.shared.savePages(item.output, as: "jpg") }
                         Button("PNG images") { Engine.shared.savePages(item.output, as: "png") }
@@ -478,7 +479,7 @@ struct DropAction: Identifiable {
     let symbol: String
     var options = Options()
     /// What dropping here does, if it isn't a job with these options
-    enum Opens { case pages, clips, sizes }
+    enum Opens { case pages, sign, clips, sizes }
     var opens: Opens? = nil
 }
 
@@ -543,8 +544,14 @@ final class DropModel: ObservableObject {
             func pages(_ title: String, _ sym: String, _ to: String) -> DropAction {
                 DropAction(title: title, caption: "Every page", symbol: sym, options: { var o = Options(); o.pages = to; return o }())
             }
-            primary = [optimise, aggressive, edit, pages("To JPG", "photo.on.rectangle", "jpg"), unlock]
-            more = [pages("Split", "scissors", "split"), fit]
+            let toJPG = pages("To JPG", "photo.on.rectangle", "jpg"), split = pages("Split", "scissors", "split")
+            if count == 1 {
+                primary = [optimise, aggressive, edit, DropAction(title: "Sign", caption: "Keeps original", symbol: "signature", opens: .sign), toJPG]
+                more = [split, unlock, fit]
+            } else {
+                primary = [optimise, aggressive, edit, toJPG, unlock]
+                more = [split, fit]
+            }
         } else if !hasFolder && kinds == [.audio] {
             heading = count == 1 ? "Drop 1 audio file" : "Drop \(count) audio files"
             primary = [optimise, aggressive, fit]
@@ -686,6 +693,7 @@ struct DropTile: View {
             group.notify(queue: .main) {
                 switch action.opens {
                 case .pages: PDFWindow.show(urls)
+                case .sign: PDFWindow.show(urls, sign: true)
                 case .clips: VideoWindow.show(urls)
                 default: AppDelegate.route(urls, action.options)
                 }
