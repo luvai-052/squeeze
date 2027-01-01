@@ -193,18 +193,19 @@ All four run on the existing event-driven watchers, so idle cost is unchanged (r
 |---|---|
 | **Clipboard** | Copied images (screenshots, "Copy Image") are optimised before you paste. |
 | **Folder watching** | New images, videos, audio and PDFs in the folders you choose, with per-type size limits. Defaults: Desktop and Downloads for images and audio, Desktop for videos, Downloads for PDFs. |
-| **Drop zone** | Drag any file or folder and a panel appears with Optimise, Aggressive, Downscale, Remove background, Unlock (PDF password), Mute, Extract audio, To JPEG/HEIC/MP4/GIF and Fit under Discord/WhatsApp/Email. |
-| **Result cards** | Live progress with time left, and a cancel button that stops the job and keeps the original untouched. Then before → after size, drag the file out, Restore, Remove background, Remove password (PDFs), Extract audio (videos), Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
+| **Drop zone** | Drag any file or folder and a panel appears with Optimise, Aggressive, Downscale, Remove background, Edit pages or Combine (PDFs), To JPG, Split, Unlock (PDF password), Mute, Extract audio, To JPEG/HEIC/MP4/GIF and Fit under Discord/WhatsApp/Email. |
+| **Result cards** | Live progress with time left, and a cancel button that stops the job and keeps the original untouched. Then before → after size, drag the file out, Restore, Remove background, Edit pages, Save pages as and Remove password (PDFs), Extract audio (videos), Downscale, Convert, Crop, Speed up, Limit FPS, Copy, Show in Finder. |
 | **Images** | PNG (smart palette or lossless), JPEG, HEIC, AVIF, GIF, TIFF and WebP. Convert, downscale, crop and strip metadata. |
 | **Videos** | HEVC or H.264 on the hardware encoder. Downscale, crop, cap FPS, speed up, remove audio, or convert to MP4/MOV/GIF. Extract the audio as M4A (copied without loss when the video uses AAC, as most do) or MP3; the video isn't changed. |
 | **Audio** | WAV, AIFF and FLAC become M4A. MP3 and AAC are re-encoded only when it's worth it. Tags and cover art are kept. |
 | **PDFs** | Three levels: print 300 dpi, balanced 150 dpi, or smallest 72 dpi. Crop pages to an aspect ratio. |
+| **PDF tools** | A window that shows every page. Combine PDFs and images, drag to reorder, rotate, delete, split, save pages as JPG, PNG or text, and save a copy with a password. All on your Mac; your files are never changed unless you save over one. |
 | **Safety** | Originals are backed up as APFS clones, which take no extra space until replaced, and pruned after N days. File dates are kept. Squeeze never re-processes its own output. |
 | **Pause** | From the menu bar: for 1, 8 or 24 hours, or until you resume. Watchers fully stop while paused. |
 | **Shortcuts** | ⌃⇧C clipboard · ⌃⇧A aggressive · ⌃⇧D downscale · ⌃⇧R restore last · ⌃⇧P pause |
-| **Finder** | Right-click files or folders → Quick Actions → Optimise with Squeeze |
-| **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, `--remove-bg`, `--extract-audio` (add `--mp3` for MP3), or a whole folder: `squeeze optimise ~/Pictures`. `squeeze unlock file.pdf` removes a PDF's password |
-| **Automation** | `squeeze://optimise?path=…&target=10MB` or `&extract-audio=mp3` (asks before changing files unless you allow links), `squeeze://clipboard`, `squeeze://cancel` (stop all jobs), `squeeze://pause` (or `?hours=8`) and `squeeze://resume`, usable from the Shortcuts app |
+| **Finder** | Right-click files or folders → Quick Actions → Optimise with Squeeze, or Edit or Combine as PDF with Squeeze |
+| **CLI** | `squeeze optimise photo.jpg --aggressive`, `--downscale 0.5`, `--convert gif`, `--crop 16:9`, `--target 10MB`, `--remove-bg`, `--extract-audio` (add `--mp3` for MP3), or a whole folder: `squeeze optimise ~/Pictures`. `squeeze unlock file.pdf` removes a PDF's password. `squeeze pdf combine a.pdf b.jpg -o out.pdf`, `squeeze pdf split file.pdf --every 2`, `squeeze pdf pages file.pdf "1-3, 7" -o out.pdf`, `squeeze pdf jpg file.pdf` |
+| **Automation** | `squeeze://optimise?path=…&target=10MB` or `&extract-audio=mp3` (asks before changing files unless you allow links), `squeeze://clipboard`, `squeeze://cancel` (stop all jobs), `squeeze://pause` (or `?hours=8`), `squeeze://resume` and `squeeze://pdf?path=…` (opens the PDF window), usable from the Shortcuts app |
 
 Squeeze works out of the box with macOS's built-in encoders. These optional tools make files smaller:
 

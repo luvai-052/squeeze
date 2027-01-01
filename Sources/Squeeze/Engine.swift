@@ -75,8 +75,13 @@ struct Options: Hashable {
     /// Save the sound of a video as its own file: "m4a" or "mp3"
     var extractAudio: String? = nil
 
+    /// Save the pages of a PDF as separate files: "jpg", "png" or "split" (one PDF per page)
+    var pages: String? = nil
+
     /// The result is a new file beside the original, which is never touched
-    var keepsOriginal: Bool { removeBackground || removePassword || extractAudio != nil }
+    var keepsOriginal: Bool { removeBackground || removePassword || extractAudio != nil || pages != nil }
+    /// The only kind of file this can be done to (folders skip everything else)
+    var onlyKind: MediaKind? { extractAudio != nil ? .video : pages != nil ? .pdf : nil }
 
     /// A transform is kept even when the file gets bigger (the user asked for it).
     var isTransform: Bool {
@@ -97,6 +102,7 @@ struct Options: Hashable {
             o.extractAudio = Self.audioTargets.contains(e.lowercased()) ? e.lowercased() : "m4a"
             return o
         }
+        if let p = o.pages { o = Options(); o.pages = p; return o }
         if let c = o.convert {
             let n = normExt(c)
             switch kind {
@@ -176,6 +182,8 @@ struct Item: Identifiable {
     var progressAt: Date? = nil
     var post: PostActions? = nil
     var batch: UUID? = nil
+    /// How many files the pages of a PDF became (`output` is their folder if more than one)
+    var pieces: Int? = nil
     /// What this file has already added to the "space saved" total, so running it again
     /// doesn't count it twice; nil = not counted
     var counted: Int64? = nil
@@ -298,6 +306,12 @@ final class Engine {
         submit(item, input: input, previousOutput: nil, background: false)
     }
 
+    /// Saves the pages of a PDF as separate files, as a job with its own card.
+    func savePages(_ url: URL, as what: String) {
+        var o = Options(); o.pages = what
+        optimise(url, options: o, source: .manual)
+    }
+
     private func takePassword(_ id: UUID) -> String? {
         jobsLock.lock(); defer { jobsLock.unlock() }
         return passwords.removeValue(forKey: id)
@@ -305,7 +319,7 @@ final class Engine {
 
     /// Re-run with different options, always starting from the original bytes (backup).
     func reprocess(_ id: UUID, options: Options) {
-        guard var item = items[id] else { return }
+        guard var item = items[id], item.options.pages == nil else { return }
         var options = options
         if item.options.removePassword || item.options.extractAudio != nil {
             // the new copy is now the file being worked on; the one it came from is never touched
@@ -461,6 +475,14 @@ final class Engine {
         // A watcher job queued before an earlier job on the same file finished would
         // otherwise squeeze Squeeze's own output a second time.
         if it.source == .watcher, previousOutput == nil, Marker.isSet(input) { throw Unchanged() }
+        if let what = it.options.pages {
+            guard it.kind == .pdf else { throw OptError("Only works on PDFs") }
+            (it.output, it.pieces) = try PDFTools.convert(input, to: what)
+            let made = it.output.isDirectoryOnDisk ? try fm.contentsOfDirectory(at: it.output, includingPropertiesForKeys: nil) : [it.output]
+            it.newSize = made.reduce(0) { $0 + fileSize($1) }
+            it.status = .done
+            return
+        }
         // WhatsApp and voice recorders save audio as .mp4/.m4v with no picture in it:
         // those go through the audio path, keeping their extension.
         var kind = it.kind

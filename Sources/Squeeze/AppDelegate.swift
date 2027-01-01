@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         setupStatusItem()
+        setupKeys()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
 
@@ -181,6 +182,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
     }
 
+    /// Never shown (Squeeze has no menu bar of its own), but it's what makes ⌘C, ⌘V, ⌘Z, ⌘A
+    /// and ⌘W work in Squeeze's windows, such as pasting a password.
+    private func setupKeys() {
+        let edit = NSMenu()
+        for (title, sel, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"),
+                                  ("Select All", "selectAll:", "a"), ("Close", "performClose:", "w")] {
+            edit.addItem(NSMenuItem(title: title, action: Selector((sel)), keyEquivalent: key))
+        }
+        let main = NSMenu()
+        main.addItem(NSMenuItem())   // the app menu's place
+        let item = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        item.submenu = edit
+        main.addItem(item)
+        NSApp.mainMenu = main
+    }
+
     private enum IconState { case idle, busy, paused }
     private var iconState: IconState?
     private lazy var menuBarIcons: [IconState: NSImage] = {
@@ -294,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Optimise files…", #selector(menuOpenFiles))
         add(menu, "Optimise files aggressively…", #selector(menuOpenFilesAggressive))
         add(menu, "Optimise a whole folder…", #selector(menuOpenFolder))
+        add(menu, "PDF tools…", #selector(menuPDFTools))
         add(menu, "Remove PDF password…", #selector(menuRemovePassword))
         if let b = Batches.shared.active, !b.isDone {
             let i = NSMenuItem(title: "Bulk: \(b.finished) of \(b.total) done – Stop", action: #selector(menuStopBatch), keyEquivalent: "")
@@ -361,6 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func menuOpenFiles() { pickFiles(Options()) }
     @objc private func menuOpenFilesAggressive() { pickFiles(Options(aggressive: true)) }
     @objc private func menuOpenFolder() { pickFolder(Options()) }
+    @objc private func menuPDFTools() { PDFWindow.show() }
     @objc private func menuRemovePassword() {
         let p = NSOpenPanel()
         p.allowsMultipleSelection = true
@@ -534,6 +553,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let paths = q.filter { $0.name == "path" }.compactMap(\.value)
                 .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             DispatchQueue.main.async { PDFUnlocker.prompt(paths) }
+        case "pdf":      // squeeze://pdf?path=/a.pdf&path=/b.jpg opens them in the PDF window; nothing is changed
+            let paths = q.filter { $0.name == "path" }.compactMap(\.value)
+                .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            DispatchQueue.main.async { PDFWindow.show(paths) }
         case "cancel":   // squeeze://cancel stops every queued and running job, leaving the files as they were
             for it in Engine.shared.recent where it.status == .working { Engine.shared.cancel(it.id) }
         case "remove-bg":   // squeeze://remove-bg cuts out the newest finished image card (same as its menu item)
@@ -562,6 +585,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func downscaleFiles(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         serviceFiles(pboard, Options(downscale: 0.5))
+    }
+
+    @objc func openInPDFTools(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        DispatchQueue.main.async { PDFWindow.show(urls) }
     }
 
     private func serviceFiles(_ pb: NSPasteboard, _ o: Options) {

@@ -299,7 +299,7 @@ enum Usage {
         var add: [String: Int] = [:]
         switch item.status {
         case .done:
-            if item.options.extractAudio == nil { add["files_\(item.kind)"] = 1 }
+            if item.options.onlyKind == nil { add["files_\(item.kind)"] = 1 }
             if !item.options.keepsOriginal { add["saved_kb"] = max(0, Int((item.oldSize - item.newSize) / 1000)) }
             switch item.source {
             case .watcher: add["from_automatic"] = 1

@@ -1,7 +1,7 @@
 import AppKit
 
 enum CLI {
-    static let commands: Set<String> = ["optimise", "optimize", "unlock", "help", "--help", "-h"]
+    static let commands: Set<String> = ["optimise", "optimize", "unlock", "pdf", "help", "--help", "-h"]
 
     static let usage = """
     Squeeze – optimise images, videos, audio and PDFs
@@ -12,6 +12,12 @@ enum CLI {
                                     next to it as name-unlocked.pdf. Asks for the
                                     password without showing it; when piped, reads
                                     one password per line from stdin.
+      squeeze pdf combine <PDFs and images…> -o out.pdf
+      squeeze pdf split <file.pdf> [--every N | --pages "1-3, 4-6"]
+      squeeze pdf pages <file.pdf> "1-3, 7" -o out.pdf    keep only these pages
+      squeeze pdf jpg <file.pdf>    save every page as a picture (or: pdf png)
+                                    Split files and pictures go next to the PDF. An
+                                    existing out.pdf is never replaced.
 
     OPTIONS
       -a, --aggressive        stronger lossy compression
@@ -36,6 +42,7 @@ enum CLI {
 
     static func main(_ args: [String]) -> Int32 {
         if args.first?.lowercased() == "unlock" { return unlock(Array(args.dropFirst())) }
+        if args.first?.lowercased() == "pdf" { return pdf(Array(args.dropFirst())) }
         guard let cmd = args.first?.lowercased(), cmd.hasPrefix("optim") else { print(usage); return 0 }
         var o = Options()
         var files: [String] = []
@@ -160,5 +167,71 @@ enum CLI {
             }
         }
         return failures == 0 ? 0 : 1
+    }
+
+    static func pdf(_ args: [String]) -> Int32 {
+        func bad(_ m: String) -> Int32 { fputs(m + "\n", stderr); return 2 }
+        func file(_ s: String) -> URL { URL(fileURLWithPath: (s as NSString).expandingTildeInPath).standardizedFileURL }
+        guard let cmd = args.first else { print(usage); return 2 }
+        var rest: [String] = [], out: String?, every: Int?, pages: String?
+        var i = 1
+        while i < args.count {
+            let a = args[i]
+            if ["-o", "--every", "--pages"].contains(a) {
+                i += 1
+                guard i < args.count else { return bad("\(a) needs a value") }
+                switch a {
+                case "-o": out = args[i]
+                case "--pages": pages = args[i]
+                default:
+                    guard let n = Int(args[i]), n > 0 else { return bad("invalid --every (try 2)") }
+                    every = n
+                }
+            } else if a.hasPrefix("-") { return bad("unknown option \(a)") } else { rest.append(a) }
+            i += 1
+        }
+        Tools.refresh()
+        do {
+            func open(_ s: String) throws -> PageSource {
+                do { return try PageSource(file(s)) }
+                catch is PageSource.Locked { throw OptError("\(s) has a password. Run “squeeze unlock” on it first") }
+            }
+            func target() -> URL? { out.map { Engine.unique(file($0.lowercased().hasSuffix(".pdf") ? $0 : $0 + ".pdf")) } }
+            switch cmd {
+            case "combine":
+                guard !rest.isEmpty, let dest = target() else { return bad("usage: squeeze pdf combine <files…> -o out.pdf") }
+                try PDFTools.save(rest.flatMap { try open($0).pages }, to: dest)
+                print("done  \(dest.path)")
+            case "pages":
+                guard rest.count == 2, let dest = target() else { return bad("usage: squeeze pdf pages <file.pdf> \"1-3, 7\" -o out.pdf") }
+                let all = try open(rest[0]).pages
+                guard let g = PDFTools.ranges(rest[1], count: all.count) else { return bad("invalid pages: this PDF has \(all.count)") }
+                var seen: Set<Int> = []
+                try PDFTools.save(g.joined().filter { seen.insert($0).inserted }.map { all[$0] }, to: dest)
+                print("done  \(dest.path)")
+            case "split":
+                guard rest.count == 1, every == nil || pages == nil else { return bad("usage: squeeze pdf split <file.pdf> [--every N | --pages \"1-3, 4-6\"]") }
+                let src = try open(rest[0]), all = src.pages
+                let groups: [[Int]]
+                if let pages {
+                    guard let g = PDFTools.ranges(pages, count: all.count) else { return bad("invalid --pages: this PDF has \(all.count)") }
+                    groups = g
+                } else { groups = PDFTools.chunks(every ?? 1, count: all.count) }
+                guard all.count > 1 else { throw OptError("only one page, nothing to split") }
+                let work = try PDFTools.workFolder()
+                defer { try? FileManager.default.removeItem(at: work) }
+                try PDFTools.split(all, groups, name: src.name, into: work)
+                print("done  \(try PDFTools.deliver(work, name: src.name + " split", beside: src.url).path) (\(groups.count) files)")
+            case "jpg", "jpeg", "png":
+                guard !rest.isEmpty else { return bad("usage: squeeze pdf \(cmd) <file.pdf…>") }
+                for f in rest {
+                    guard MediaKind.of(file(f)) == .pdf else { throw OptError("\(f) isn't a PDF") }
+                    let (dest, n) = try PDFTools.convert(file(f), to: normExt(cmd))
+                    print("done  \(dest.path) (\(n == 1 ? "1 picture" : "\(n) pictures"))")
+                }
+            default: return bad("unknown command “pdf \(cmd)” (see squeeze --help)")
+            }
+            return 0
+        } catch { print("fail  \(error.localizedDescription)"); return 1 }
     }
 }

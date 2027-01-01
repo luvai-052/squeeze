@@ -239,7 +239,7 @@ struct ResultCard: View {
         guard let started = item.started else {
             return "Queued · \(size)"
         }
-        guard let p = item.progress, p > 0 else { return item.options.extractAudio != nil ? "Extracting audio…" : "Optimising \(size)…" }
+        guard let p = item.progress, p > 0 else { return item.options.extractAudio != nil ? "Extracting audio…" : item.options.pages != nil ? "Saving pages…" : "Optimising \(size)…" }
         let pct = "\(Int((p * 100).rounded(.down)))%"
         let at = item.progressAt ?? now
         let measured = at.timeIntervalSince(started)
@@ -253,7 +253,7 @@ struct ResultCard: View {
     @ViewBuilder private var badge: some View {
         if item.status == .done && item.options.keepsOriginal {
             // a cutout, unlocked copy or extracted sound is a new file, so a size change against the original means little
-            Text(item.options.removePassword ? "Unlocked" : item.options.removeBackground ? "No background" : "Audio")
+            Text(item.options.removePassword ? "Unlocked" : item.options.removeBackground ? "No background" : item.options.pages != nil ? "Pages" : "Audio")
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
@@ -282,6 +282,8 @@ struct ResultCard: View {
             }
         case .done where item.options.extractAudio != nil:
             Text("From the video · \(formatBytes(item.newSize))").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
+        case .done where item.pieces != nil:
+            Text("\(item.pieces! == 1 ? "1 file" : "\(item.pieces!) files") · \(formatBytes(item.newSize))").font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
         case .done:
             HStack(spacing: 4) {
                 Text(formatBytes(item.oldSize)).foregroundStyle(.secondary)
@@ -366,13 +368,22 @@ struct ActionBar: View {
                 } label: { Image(systemName: "arrow.down.right.and.arrow.up.left") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Downscale").frame(maxWidth: .infinity)
             }
-            icon(item.options.aggressive ? "bolt.fill" : "bolt", item.options.aggressive ? "Normal optimisation" : "Aggressive optimisation") {
+            if item.options.pages == nil { icon(item.options.aggressive ? "bolt.fill" : "bolt", item.options.aggressive ? "Normal optimisation" : "Aggressive optimisation") {
                 redo { $0.aggressive.toggle() }
-            }
+            } }
             icon("doc.on.doc", "Copy file") { Clipboard.write(item.output) }
             icon("folder", "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.output]) }
             Menu {
-                if item.kind == .pdf && !item.options.removePassword && item.status != .working {
+                if item.kind == .pdf && item.pieces == nil && item.status != .working {
+                    Button("Edit pages…") { PDFWindow.show([item.output]) }
+                    Menu("Save pages as") {
+                        Button("JPG images") { Engine.shared.savePages(item.output, as: "jpg") }
+                        Button("PNG images") { Engine.shared.savePages(item.output, as: "png") }
+                        Button("Separate PDFs") { Engine.shared.savePages(item.output, as: "split") }
+                    }
+                    Divider()
+                }
+                if item.kind == .pdf && item.options.pages == nil && !item.options.removePassword && item.status != .working {
                     Button("Remove password…") { PDFUnlocker.prompt([item.output]) }
                     Divider()
                 }
@@ -390,11 +401,11 @@ struct ActionBar: View {
                         }
                     }
                 }
-                Menu("Fit under") {
+                if item.options.pages == nil { Menu("Fit under") {
                     ForEach(TargetPreset.all) { t in Button(t.label) { redo { $0.targetBytes = t.bytes } } }
                     if item.options.targetBytes != nil { Divider(); Button("No size limit") { redo { $0.targetBytes = nil } } }
-                }
-                if item.kind != .audio {
+                } }
+                if item.kind != .audio && item.options.pages == nil {
                     Menu("Crop to") {
                         ForEach(CropSpec.presets, id: \.self) { c in Button(c.label) { redo { $0.crop = c } } }
                         if item.options.crop != nil { Divider(); Button("No crop") { redo { $0.crop = nil } } }
@@ -464,7 +475,9 @@ struct DropAction: Identifiable {
     let title: String
     var caption: String? = nil
     let symbol: String
-    let options: Options
+    var options = Options()
+    /// Opens the PDF window with the files instead of running a job
+    var opensPages = false
 }
 
 /// What's being dragged decides which tiles show. The common ones fit a 3×2 square;
@@ -493,6 +506,8 @@ final class DropModel: ObservableObject {
         }
         let discord = fits[0], others = Array(fits.dropFirst())
 
+        let toPDF = DropAction(title: "To PDF", caption: urls.count == 1 ? nil : "One file", symbol: "doc.badge.plus", opensPages: true)
+
         let count = urls.count
         func noun(_ one: String) -> String { count == 1 ? "1 \(one)" : "\(count) \(one)s" }
         if !hasFolder && kinds == [.image] {
@@ -503,7 +518,8 @@ final class DropModel: ObservableObject {
             let cutout = DropAction(title: "Remove BG", caption: "Keeps original", symbol: "person.and.background.dotted",
                                     options: { var o = Options(); o.removeBackground = true; return o }())
             primary = [optimise, aggressive, half2, cutout, discord]
-            more = (allJPEG ? [toHEIC] : [toJPEG, toHEIC]) + others
+            // "Back" and five actions fill the panel; the custom size is still under Fit under on the card
+            more = Array(([toPDF] + (allJPEG ? [toHEIC] : [toJPEG, toHEIC]) + others).prefix(5))
         } else if !hasFolder && kinds == [.video] {
             heading = "Drop \(noun("video"))"
             let mute = a("Mute", "speaker.slash.fill") { $0.removeAudio = true }
@@ -519,8 +535,13 @@ final class DropModel: ObservableObject {
             heading = "Drop \(noun("PDF"))"
             let unlock = DropAction(title: "Unlock", caption: "Keeps original", symbol: "lock.open",
                                     options: { var o = Options(); o.removePassword = true; return o }())
-            primary = [optimise, aggressive, unlock, discord] + others.prefix(1)
-            more = Array(others.dropFirst(1))
+            let edit = count == 1 ? DropAction(title: "Edit pages", caption: "Sort, rotate", symbol: "square.grid.2x2", opensPages: true)
+                : DropAction(title: "Combine", caption: "Into one PDF", symbol: "doc.on.doc", opensPages: true)
+            func pages(_ title: String, _ sym: String, _ to: String) -> DropAction {
+                DropAction(title: title, caption: "Every page", symbol: sym, options: { var o = Options(); o.pages = to; return o }())
+            }
+            primary = [optimise, aggressive, edit, pages("To JPG", "photo.on.rectangle", "jpg"), unlock]
+            more = [pages("Split", "scissors", "split"), discord] + others
         } else if !hasFolder && kinds == [.audio] {
             heading = count == 1 ? "Drop 1 audio file" : "Drop \(count) audio files"
             primary = [optimise, aggressive, discord] + others.prefix(3)
@@ -529,6 +550,7 @@ final class DropModel: ObservableObject {
             heading = hasFolder ? (count == 1 ? "Drop folder" : "Drop \(count) items") : "Drop \(noun("file"))"
             primary = [optimise, aggressive, half2, discord, fits[2]]
             more = [fits[1], fits[3]]
+            if !hasFolder && kinds == [.pdf, .image] { more.insert(DropAction(title: "Combine", caption: "Into one PDF", symbol: "doc.on.doc", opensPages: true), at: 0) }
         }
         // Not worth a "More" tile for a single extra action
         if more.count == 1 { primary.append(more.removeFirst()) }
@@ -659,7 +681,9 @@ struct DropTile: View {
                     group.leave()
                 }
             }
-            group.notify(queue: .main) { AppDelegate.route(urls, action.options) }
+            group.notify(queue: .main) {
+                if action.opensPages { PDFWindow.show(urls) } else { AppDelegate.route(urls, action.options) }
+            }
             return true
         }
     }

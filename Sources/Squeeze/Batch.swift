@@ -17,7 +17,8 @@ final class Batch: ObservableObject {
     @Published var scanning = true
     @Published var cancelled = false
     var roots: [URL] = []
-    var extracting = false
+    /// Set when every file gets something new made from it, and nothing is compressed
+    var making: MediaKind?
     var seen: Set<UUID> = []
 
     init(title: String) { self.title = title }
@@ -58,7 +59,7 @@ final class Batches {
         }
         b.scanning = true
         b.roots += urls
-        b.extracting = options.extractAudio != nil
+        b.making = options.onlyKind
         DispatchQueue.global(qos: .utility).async {
             let files = Batches.collect(urls, for: options)
             DispatchQueue.main.async {
@@ -71,9 +72,9 @@ final class Batches {
         }
     }
 
-    /// Extracting audio only looks at videos, including ones Squeeze has already compressed.
+    /// Extracting audio or saving pages only looks at videos or PDFs, including ones Squeeze has already compressed.
     static func collect(_ urls: [URL], for options: Options = Options()) -> [URL] {
-        let sound = options.extractAudio != nil
+        let only = options.onlyKind
         let fm = FileManager.default
         let backups = Engine.shared.backupRoot.path
         var out: [URL] = []
@@ -88,7 +89,7 @@ final class Batches {
                                   options: [.skipsHiddenFiles, .skipsPackageDescendants])
             while let f = e?.nextObject() as? URL {
                 guard let kind = MediaKind.of(f), !f.path.hasPrefix(backups),
-                      sound ? kind == .video : !Marker.isSet(f) else { continue }
+                      only.map { $0 == kind } ?? !Marker.isSet(f) else { continue }
                 out.append(f)
             }
         }
@@ -191,12 +192,12 @@ struct BatchView: View {
     private var headline: String {
         if batch.cancelled { return "Stopped – \(batch.title)" }
         if batch.isDone { return "Done – \(batch.title)" }
-        return batch.scanning && batch.total == 0 ? "Scanning \(batch.title)…" : "\(batch.extracting ? "Extracting audio from" : "Optimising") \(batch.title)"
+        return batch.scanning && batch.total == 0 ? "Scanning \(batch.title)…" : "\(batch.making == .video ? "Extracting audio from" : batch.making == .pdf ? "Saving pages of" : "Optimising") \(batch.title)"
     }
 
     private var detail: String {
         if batch.isDone {
-            var s = "\(batch.improved) of \(batch.total) \(batch.extracting ? "extracted" : "smaller")"
+            var s = "\(batch.improved) of \(batch.total) \(batch.making == nil ? "smaller" : "done")"
             if batch.failed > 0 { s += " · \(batch.failed) failed" }
             return s
         }

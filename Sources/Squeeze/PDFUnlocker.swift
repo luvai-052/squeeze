@@ -44,18 +44,19 @@ enum PDFUnlocker {
         return out
     }
 
+    /// Images pass through or stay Flate, colours untouched, no downsampling, pages not turned.
+    static let losslessArgs: [String] = ["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite",
+         "-dPassThroughJPEGImages=true", "-dPassThroughJPXImages=true",
+         "-sColorConversionStrategy=LeaveColorUnchanged", "-dAutoRotatePages=/None",
+         "-r72"]   // see PDFOptimiser: the default 720 breaks soft masks in Preview
+        + ["Color", "Gray", "Mono"].map { "-dDownsample\($0)Images=false" }
+        + ["Color", "Gray"].flatMap { ["-dAutoFilter\($0)Images=false", "-d\($0)ImageFilter=/FlateEncode"] }
+
     private static func ghostscript(_ gs: String, _ input: URL, _ password: String, _ out: URL) throws {
         // The password goes in through stdin as an argument file (@/dev/stdin), quoted for
         // Ghostscript's parser, so it never shows up in the process list.
         let quoted = password.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        var args = ["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite", "@/dev/stdin",
-                    // Lossless: images pass through or stay Flate, colours untouched, no downsampling.
-                    "-dPassThroughJPEGImages=true", "-dPassThroughJPXImages=true",
-                    "-sColorConversionStrategy=LeaveColorUnchanged",
-                    "-r72"]   // see PDFOptimiser: the default 720 breaks soft masks in Preview
-        for kind in ["Color", "Gray", "Mono"] { args.append("-dDownsample\(kind)Images=false") }
-        for kind in ["Color", "Gray"] { args += ["-dAutoFilter\(kind)Images=false", "-d\(kind)ImageFilter=/FlateEncode"] }
-        args += ["-sOutputFile=\(out.path)", input.path]
+        let args = ["@/dev/stdin"] + losslessArgs + ["-sOutputFile=\(out.path)", input.path]
         let r = try Tools.run(gs, args, timeout: 600, stdin: Data("\"-sPDFPassword=\(quoted)\"\n".utf8))
         guard r.status == 0 else { throw OptError("Ghostscript failed") }
     }
@@ -99,17 +100,20 @@ enum PDFUnlocker {
         }
     }
 
-    private static func ask(_ url: URL, _ prot: Protection) -> String? {
+    /// `toEdit`: the pages are opened in the PDF window instead of saved as a copy.
+    static func ask(_ url: URL, _ prot: Protection, toEdit: Bool = false) -> String? {
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.placeholderString = prot == .openPassword ? "Password" : "Owner password"
         let a = NSAlert()
-        a.messageText = "Remove the password from “\(url.lastPathComponent)”"
-        let base = prot == .openPassword
+        a.messageText = toEdit ? "“\(url.lastPathComponent)” has a password" : "Remove the password from “\(url.lastPathComponent)”"
+        let base = toEdit
+            ? "Enter \(prot == .openPassword ? "the password" : "its owner password") to use its pages. PDFs you save from here won't need it."
+            : prot == .openPassword
             ? "Squeeze saves a copy without the password next to it. The original stays as it is."
             : "This PDF opens without a password but limits printing, copying or editing. Enter its owner password to save a copy without the limits."
         a.informativeText = base + "\n\nThis happens on your Mac. Nothing is uploaded, and the password isn't saved."
         a.accessoryView = field
-        a.addButton(withTitle: "Remove Password")
+        a.addButton(withTitle: toEdit ? "Open" : "Remove Password")
         a.addButton(withTitle: "Cancel")
         a.window.initialFirstResponder = field
         while true {
